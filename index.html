@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Atheon</title>
+<style>
+  :root { --paper:#dfe4d8; --panel:#f3f4ec; --ink:#24302f; --soft:#56635f; --line:#b9c2b2; --gold:#d99a1c; --trust:#1668a0; --fear:#c2512e; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.45 "Segoe UI",system-ui,sans-serif }
+  header { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; padding:12px 20px; border-bottom:1px solid var(--line) }
+  h1 { font:600 24px Georgia,serif; margin:0 8px 0 0 }
+  h2 { font-size:14px; font-weight:600; margin:0 0 6px }
+  label { color:var(--soft) } label * { color:var(--ink) }
+  select,input[type=number] { font:inherit; padding:5px 6px; border:1px solid var(--line); border-radius:4px; background:var(--panel); width:76px }
+  button { font:600 15px inherit; font-family:inherit; padding:7px 18px; border:1px solid var(--ink); border-radius:4px; background:transparent; color:var(--ink); cursor:pointer }
+  button.go { background:var(--ink); color:var(--panel) } button:disabled { opacity:.4; cursor:default }
+  :focus-visible { outline:3px solid var(--gold); outline-offset:2px }
+  #status { margin-left:auto; text-align:right; max-width:460px }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 370px; gap:20px; padding:16px 20px 28px; max-width:1560px; margin:auto }
+  canvas { width:100%; display:block; border:1px solid var(--line); border-radius:6px; background:#d3dbc6 }
+  #speech { min-height:132px; padding:14px 4px 6px }
+  #words { font:21px/1.4 Georgia,serif; margin:0; max-width:64ch; text-wrap:pretty } #why,#news { margin:6px 0 0; color:var(--soft); max-width:90ch } #news { color:var(--ink) }
+  #scrub { display:flex; gap:12px; align-items:center; padding:4px } #time { flex:1; accent-color:var(--ink) }
+  aside { display:flex; flex-direction:column; gap:18px }
+  .stats { display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px 12px } .stats b { display:block; font:600 27px Georgia,serif; font-variant-numeric:tabular-nums } .stats span { color:var(--soft); font-size:13px }
+  .row { display:grid; grid-template-columns:128px 1fr 34px; gap:8px; align-items:center; font-size:14px; font-variant-numeric:tabular-nums } .row i { display:block; height:9px; background:var(--ink); border-radius:0 4px 4px 0 } .row span:last-child { text-align:right }
+  .g { display:grid; grid-template-columns:128px 1fr; gap:8px; align-items:center; font-size:14px; margin-bottom:6px } .g i { display:block; height:7px; border-radius:0 4px 4px 0; margin:2px 0; min-width:2px }
+  .key { font-size:13px; color:var(--soft); margin:0 0 6px } .key i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px } .key i:first-child { margin-left:0 }
+  svg { width:100%; height:auto; display:block; cursor:crosshair; overflow:visible } svg text { font-size:11px; fill:var(--soft) }
+  #tip { position:fixed; pointer-events:none; background:var(--ink); color:var(--panel); padding:6px 9px; border-radius:4px; font-size:13px; display:none; white-space:pre-line; z-index:2 }
+  details { margin:0 20px 30px; } table { border-collapse:collapse; margin-top:8px; width:100%; font-size:14px } td,th { text-align:left; vertical-align:top; padding:5px 10px 5px 0; border-bottom:1px solid var(--line) } .n { font-variant-numeric:tabular-nums; white-space:nowrap }
+  .wrap { overflow-x:auto }
+  @media (max-width:980px) { main { grid-template-columns:minmax(0,1fr) } #status { margin-left:0; text-align:left } }
+</style>
+
+<header>
+  <h1>Project Atheon</h1>
+  <label>Years <select id="years"><option>10</option><option selected>100</option></select></label>
+  <label>Town <input type="number" id="seed" value="1" min="1" max="9999" title="The same number always gives the same town, weather and disasters"></label>
+  <label><input type="checkbox" id="dry"> Practice (scripted, uses none of your plan)</label>
+  <button class="go" id="start">Start</button>
+  <button id="toggle" disabled>Pause</button>
+  <div id="status" role="status">Connecting…</div>
+</header>
+
+<main>
+  <section>
+    <canvas id="map" width="1200" height="720" role="img" aria-label="Map of the town"></canvas>
+    <div id="scrub"><button id="live" disabled>Live</button><input type="range" id="time" min="0" max="0" value="0" aria-label="Year"><span id="when" class="n">Year 0</span></div>
+    <div id="speech"><p id="words"></p><p id="why"></p><p id="news"></p></div>
+  </section>
+  <aside>
+    <div class="stats" id="stats"></div>
+    <div><h2>Burials that year, by cause</h2><div id="causes"></div></div>
+    <div><h2>How people feel about Atheon</h2><p class="key"><i style="background:var(--trust)"></i>Trust<i style="background:var(--fear)"></i>Fear. He can't see these.</p><div id="groups"></div></div>
+    <div><h2>People living in the town</h2><svg id="pop" viewBox="0 0 370 130"></svg></div>
+    <div><h2>Burials each year</h2><svg id="dead" viewBox="0 0 370 100"></svg></div>
+    <div id="usage" class="key"></div>
+  </aside>
+</main>
+<details><summary>Every year in words</summary><div class="wrap"><table><thead><tr><th>Year</th><th>People</th><th>Born</th><th>Buried</th><th>Atheon said</th><th>What happened</th></tr></thead><tbody id="log"></tbody></table></div></details>
+<div id="tip"></div>
+
+<script>
+const $ = id => document.getElementById(id), el = (tag, text, style) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (style) e.style.cssText = style; return e };
+const sum = o => Object.values(o).reduce((a, b) => a + b, 0), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const GROUPS = ['farmers', 'labourers', 'workshop owners', 'clergy', 'officials'];
+let S = { status: 'none' }, rows = [], first = null, view = 0, live = true, shownAt = 0, shown = null;
+
+// ---------- talk to the runner ----------
+async function poll() {
+  try {
+    const r = await fetch(`/api/state?${S.id || ''},${rows.length}`), n = await r.json();
+    if (n.id !== S.id || !first) { rows = []; live = true; view = 0; $('log').replaceChildren(); layout(n.seed || 1) }
+    S = n; first = n.first || null;
+    const fresh = n.rows || []; rows.push(...fresh); fresh.forEach(addLog);
+    if (live) view = rows.length;
+    controls(); if (fresh.length || shown !== key()) render();
+  } catch { $('status').textContent = 'The Atheon program isn’t running. Start it with: python atheon.py' }
+  setTimeout(poll, 700);
+}
+const key = () => `${S.id}/${view}`;
+async function post(path, body = {}) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) alert((await r.json()).error);
+}
+$('start').onclick = () => post('/api/start', { years: +$('years').value, seed: +$('seed').value || 1, dry: $('dry').checked });
+$('toggle').onclick = () => post(S.status === 'paused' ? '/api/continue' : '/api/pause');
+$('time').oninput = e => { view = +e.target.value; live = view === rows.length; render() };
+$('live').onclick = () => { live = true; view = rows.length; render() };
+
+function controls() {
+  const busy = ['running', 'pausing', 'waiting'].includes(S.status);
+  $('start').disabled = busy; $('toggle').disabled = !(busy || S.status === 'paused') || S.status === 'pausing';
+  $('toggle').textContent = S.status === 'paused' ? 'Continue' : 'Pause';
+  const at = S.resume_at ? ' Back at ' + new Date(S.resume_at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '';
+  $('status').textContent = { none: 'Ready. Press Start to wake Atheon.', ready: 'Ready.', running: `${S.dry ? 'Practice run' : 'Running'}: year ${S.done} of ${S.years}`,
+    pausing: 'Pausing after this year…', paused: `Paused at year ${S.done} of ${S.years}. ${S.why}`, waiting: S.why + at, finished: `Finished after ${S.done} years. ${S.why}` }[S.status];
+  const w = S.windows, p = S.pause_at, pct = x => Math.round(x * 100) + '%';
+  const used = rows.reduce((a, r) => a + r.tokens.in + r.tokens.out, 0);
+  $('usage').textContent = w ? `Your Claude plan: ${pct(w.five_hour.utilization)} of the 5-hour limit (pauses at ${pct(p.five_hour)}), ${pct(w.seven_day.utilization)} of the weekly limit (pauses at ${pct(p.seven_day)}). This run has used ${used.toLocaleString()} tokens.` : 'This page uses your Claude plan only while a real run is going.';
+}
+
+// ---------- panels ----------
+const stat = (v, name) => { const d = el('div'); d.append(el('b', v), el('span', name)); return d };
+function render() {
+  if (shown !== key()) { shown = key(); shownAt = performance.now() }
+  const r = rows[view - 1], t = r ? r.town : first;
+  $('time').max = rows.length; $('time').value = view; $('when').textContent = `Year ${view}`; $('live').disabled = live;
+  if (!t) return;
+  const prev = view > 1 ? rows[view - 2].town : first;
+  $('stats').replaceChildren(stat(t.people.toLocaleString(), 'people'), stat(view ? t.births : '–', 'born'), stat(view ? sum(t.deaths) : '–', 'buried'));
+  const most = Math.max(40, ...Object.values(t.deaths));
+  $('causes').replaceChildren(...Object.entries(t.deaths).map(([k, v]) => { const d = el('div'); d.className = 'row'; d.append(el('span', k), el('i', null, `width:${100 * v / most}%`), el('span', v)); return d }));
+  $('groups').replaceChildren(...GROUPS.map(g => { const d = el('div'), b = el('div'), q = t.groups[g]; d.className = 'g'; b.append(el('i', null, `background:var(--trust);width:${q.trust * 100}%`), el('i', null, `background:var(--fear);width:${q.fear * 100}%`)); b.title = `Trust ${Math.round(q.trust * 100)}, fear ${Math.round(q.fear * 100)}`; d.append(el('span', g), b); return d }));
+  $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : 'Atheon stayed silent.') : 'A voice has been heard in the square.';
+  $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}His private reason: ${r.said.why}` : '';
+  $('news').textContent = t.news.join(' ');
+  $('map').setAttribute('aria-label', `Map of the town in year ${view}: ${t.people} people. ${t.news.join(' ')}`);
+  charts();
+}
+function addLog(r) {
+  const tr = el('tr'), n = x => { const d = el('td', x); d.className = 'n'; return d };
+  tr.append(n(r.year), n(r.town.people.toLocaleString()), n(r.town.births), n(sum(r.town.deaths)), el('td', r.said.words || '(silent)'), el('td', r.town.news.join(' ')));
+  $('log').append(tr);
+}
+const svg = (tag, a, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in a) e.setAttribute(k, a[k]); if (text != null) e.textContent = text; return e };
+const nice = m => { const p = 10 ** Math.floor(Math.log10(m)); return [1, 2, 4, 5, 10].map(x => x * p).find(x => x >= m) };
+function charts() {
+  const n = Math.max(S.years || 10, 1), X = y => 36 + 326 * y / n;
+  const people = [first.people, ...rows.map(r => r.town.people)], pm = nice(Math.max(...people) * 1.02), PY = v => 108 - 98 * v / pm;
+  const frame = (top, bottom, max, Y) => [svg('line', { x1: 36, x2: 362, y1: bottom, y2: bottom, stroke: '#b9c2b2' }), svg('line', { x1: 36, x2: 362, y1: top, y2: top, stroke: '#b9c2b2', 'stroke-dasharray': '2 3' }),
+    svg('text', { x: 30, y: top + 4, 'text-anchor': 'end' }, max.toLocaleString()), svg('text', { x: 30, y: bottom + 4, 'text-anchor': 'end' }, 0), svg('text', { x: 36, y: bottom + 16 }, 'Year 0'), svg('text', { x: 362, y: bottom + 16, 'text-anchor': 'end' }, n)];
+  const at = svg('line', { x1: X(view), x2: X(view), y1: 10, y2: 108, stroke: '#24302f', 'stroke-opacity': .35 });
+  $('pop').replaceChildren(...frame(10, 108, pm, PY), at, svg('path', { d: 'M' + people.map((v, i) => `${X(i)},${PY(v)}`).join('L'), fill: 'none', stroke: '#24302f', 'stroke-width': 2, 'stroke-linejoin': 'round' }), svg('circle', { cx: X(view), cy: PY(people[view]), r: 4, fill: '#d99a1c', stroke: '#24302f' }));
+  const dead = rows.map(r => sum(r.town.deaths)), dm = nice(Math.max(50, ...dead)), w = Math.max(1, 326 / n - 1);
+  $('dead').replaceChildren(...frame(8, 80, dm), ...dead.map((v, i) => svg('rect', { x: X(i + 1) - w / 2, width: w, y: 80 - 72 * v / dm, height: 72 * v / dm, fill: '#24302f', opacity: i + 1 === view ? 1 : .5 })));
+}
+for (const id of ['pop', 'dead']) {
+  const year = e => { const b = $(id).getBoundingClientRect(); return Math.max(0, Math.min(rows.length, Math.round(((e.clientX - b.left) / b.width * 370 - 36) / 326 * (S.years || 10)))) };
+  $(id).onmousemove = e => { if (!first) return; const y = year(e), t = y ? rows[y - 1].town : first, tip = $('tip'); tip.textContent = `Year ${y}: ${t.people.toLocaleString()} people` + (y ? `\n${t.births} born, ${sum(t.deaths)} buried\n${t.news.join('\n')}` : ''); tip.style.display = 'block'; tip.style.left = Math.max(6, e.clientX - tip.offsetWidth - 14) + 'px'; tip.style.top = e.clientY + 12 + 'px' };
+  $(id).onmouseleave = () => $('tip').style.display = 'none';
+  $(id).onclick = e => { view = year(e); live = view === rows.length; render() };
+}
+
+// ---------- the map ----------
+const C = $('map'), c = C.getContext('2d'), W = 1200, H = 720, SQ = { x: 560, y: 360 };
+let houses = [], fields = [], trees = [], walkers = [];
+const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 };
+const river = y => 985 + 46 * Math.sin(y / 120) + 18 * Math.sin(y / 47);
+const SITES = { church: [560, 222], school: [400, 250], infirmary: [752, 262], grave: [300, 628] };
+function layout(seed) {
+  const R = rng(seed * 7919 + 3), clear = (x, y, d) => Object.values(SITES).every(p => Math.hypot(p[0] - x, p[1] - y) > d);
+  houses = []; fields = []; trees = []; walkers = [];
+  for (let i = 0; houses.length < 330 && i < 4000; i++) {
+    const a = i * 2.39996, d = 132 + 11 * Math.sqrt(i), x = SQ.x + d * 1.28 * Math.cos(a) + R() * 12 - 6, y = SQ.y + d * .86 * Math.sin(a) + R() * 10 - 5;
+    if (x < river(y) - 92 && x > 222 && y > 108 && y < H - 30 && clear(x, y, 52) && houses.every(h => Math.hypot(h.x - x, h.y - y) > 19)) houses.push({ x, y, w: 15 + R() * 6, r: R() * .5 - .25, hue: R() });
+  }
+  for (let i = 0; i < 30; i++) { const left = i % 3 !== 2; fields.push({ x: left ? 16 + (i % 3) * 92 : 1066, y: left ? 110 + Math.floor(i / 3) * 58 : 130 + Math.floor(i / 3) * 56, w: 84, h: 48, hue: R() }) }
+  fields = fields.filter(f => f.y < H - 60 && Math.hypot(SITES.grave[0] - f.x - 40, SITES.grave[1] - f.y - 20) > 90);
+  for (let i = 0; i < 90; i++) trees.push({ x: R() * W, y: 24 + R() * 72, s: 5 + R() * 8 });
+  trees.sort((a, b) => a.y - b.y);
+  for (let i = 0; i < 150; i++) walkers.push({ h: Math.floor(R() * 330), k: R(), sp: .02 + R() * .04, ox: R() * 90 - 45, oy: R() * 60 - 30 });
+}
+const circle = (x, y, r, f) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill() };
+const label = (s, x, y, size = 14) => { c.font = `italic ${size}px Georgia,serif`; c.textAlign = 'center'; c.lineWidth = 4; c.strokeStyle = 'rgba(223,228,216,.85)'; c.strokeText(s, x, y); c.fillStyle = '#24302f'; c.fillText(s, x, y) };
+function house(x, y, w, roof, wall = '#eceadb') { c.fillStyle = wall; c.fillRect(x - w / 2, y - w * .3, w, w * .6); c.fillStyle = roof; c.beginPath(); c.moveTo(x - w * .62, y - w * .28); c.lineTo(x, y - w * .85); c.lineTo(x + w * .62, y - w * .28); c.fill() }
+const smoke = (x, y, t, col = '70,78,76') => { for (let i = 0; i < 4; i++) { const p = (t * .25 + i / 4) % 1; circle(x + p * 16, y - p * 38, 3 + p * 8, `rgba(${col},${.3 * (1 - p)})`) } };
+
+function draw(now) {
+  requestAnimationFrame(draw);
+  const row = rows[view - 1], t = row ? row.town : first; if (!t || !houses.length) return;
+  const T = calm ? 1 : now / 1000, age = calm ? 2 : (now - shownAt) / 1000, ev = new Set(t.events), s = t.skills, lastTown = view > 1 ? rows[view - 2].town : first;
+  const mix = Math.min(1, age / 1.5), people = lastTown.people + (t.people - lastTown.people) * mix, shake = Math.max(0, 1 - age / 5);
+  // ground
+  const dry = ev.has('drought'); c.fillStyle = dry ? '#d9d3b0' : '#d3dbc6'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#bccab2'; c.beginPath(); c.moveTo(0, 98); for (let x = 0; x <= W; x += 40) c.lineTo(x, 66 + 22 * Math.sin(x / 130) + 10 * Math.sin(x / 47)); c.lineTo(W, 98); c.quadraticCurveTo(W / 2, 116, 0, 98); c.fill();
+  trees.forEach(q => { c.fillStyle = '#7f9579'; c.beginPath(); c.moveTo(q.x - q.s * .5, q.y); c.lineTo(q.x, q.y - q.s * 1.7); c.lineTo(q.x + q.s * .5, q.y); c.fill() });
+  // fields follow farming skill, colour follows the harvest
+  const tilled = Math.round(fields.length * Math.min(1, .45 + s.food * .75));
+  fields.forEach((f, i) => { if (i >= tilled) { c.strokeStyle = '#b9c2b2'; c.strokeRect(f.x, f.y, f.w, f.h); return } c.fillStyle = dry ? '#c9b98a' : ev.has('harvest') ? '#e2bd56' : ['#c9c77d', '#b5c283', '#d3c476'][Math.floor(f.hue * 3)]; c.fillRect(f.x, f.y, f.w, f.h); c.strokeStyle = 'rgba(36,48,47,.16)'; for (let y = f.y + 8; y < f.y + f.h; y += 8) { c.beginPath(); c.moveTo(f.x, y); c.lineTo(f.x + f.w, y); c.stroke() } });
+  // river, bridge, roads
+  c.lineWidth = 44; c.strokeStyle = dry ? '#b7c6c2' : '#9dbcc4'; c.beginPath(); for (let y = -20; y <= H + 20; y += 20) c.lineTo(river(y), y); c.stroke();
+  c.lineWidth = 12; c.strokeStyle = '#e6e3d1'; c.lineCap = 'round'; for (const [x, y] of [[560, 60], [0, 400], [W, 372], [470, H]]) { c.beginPath(); c.moveTo(SQ.x, SQ.y); c.quadraticCurveTo((SQ.x + x) / 2 + 20, (SQ.y + y) / 2 + 12, x, y); c.stroke() }
+  circle(SQ.x, SQ.y, 74, '#e6e3d1');
+  // graves: one cross for every 25 burials
+  const crosses = Math.min(230, Math.floor(t.graves / 25)); c.strokeStyle = '#56635f'; c.lineWidth = 1.5;
+  for (let i = 0; i < crosses; i++) { const x = SITES.grave[0] - 66 + (i % 20) * 7, y = SITES.grave[1] - 40 + Math.floor(i / 20) * 9; c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x, y + 3); c.moveTo(x - 2, y - 2); c.lineTo(x + 2, y - 2); c.stroke() }
+  label('burial ground', SITES.grave[0], SITES.grave[1] - 54, 16);
+  // homes: about nine people each
+  const n = Math.min(houses.length, Math.round(people / 9));
+  houses.slice(0, n).map((h, i) => [h, i]).sort((a, b) => a[0].y - b[0].y).forEach(([h, i]) => {
+    house(h.x, h.y, h.w, ['#8a5a44', '#75695a', '#9a6b4b'][Math.floor(h.hue * 3)]);
+    if (ev.has('epidemic') && i % 4 === 0) { c.fillStyle = '#24302f'; c.fillRect(h.x - 2, h.y - h.w * 1.25, 7, 5); c.fillRect(h.x - 3, h.y - h.w * 1.25, 1.2, 9) }
+    if (ev.has('fire') && i > n * .55 && i < n * .55 + 7) { const k = 1 + .25 * Math.sin(T * 13 + i); circle(h.x, h.y - 5, 8 * k, 'rgba(226,120,36,.75)'); circle(h.x, h.y - 3, 4 * k, '#f7d060'); smoke(h.x, h.y - 10, T + i) }
+  });
+  // public buildings appear as the town learns
+  const [cx, cy] = SITES.church; house(cx, cy, 30, '#5d6663'); c.fillStyle = '#eceadb'; c.fillRect(cx - 24, cy - 34, 10, 42); c.fillStyle = '#5d6663'; c.beginPath(); c.moveTo(cx - 26, cy - 34); c.lineTo(cx - 19, cy - 56); c.lineTo(cx - 12, cy - 34); c.fill();
+  if (s.learning > .3) { house(...SITES.school, 26 + s.learning * 16, '#3f6f86'); label('school', SITES.school[0], SITES.school[1] + 30, 16) }
+  if (s.medicine > .22) { house(...SITES.infirmary, 24 + s.medicine * 16, '#6f8f7a', '#fbfaf2'); label('infirmary', SITES.infirmary[0], SITES.infirmary[1] + 30, 16) }
+  const shops = 2 + Math.floor(s.craft * 10); for (let i = 0; i < shops; i++) { const y = 150 + i * 56, x = river(y) - 48; if (y > H - 30) break; house(x, y, 24, '#4c4f4e', '#cfc7b4'); c.fillStyle = '#6b4a3d'; c.fillRect(x + 6, y - 30, 5, 20); smoke(x + 8, y - 30, T + i * .3) } label('workshops', river(130) - 52, 118, 16);
+  // palisade grows with defence
+  const ring = Math.max(0, Math.min(1, (s.defence - .2) / .4)); if (ring > .02) { c.strokeStyle = '#5b4a3a'; c.lineWidth = 5; c.setLineDash([4, 3]); c.lineCap = 'butt'; c.beginPath(); c.ellipse(SQ.x, SQ.y, 400, 268, 0, -Math.PI / 2 - Math.PI * ring * .98, -Math.PI / 2 + Math.PI * ring * .98); c.stroke(); c.setLineDash([]) }
+  // people going about their day
+  const walking = Math.min(walkers.length, Math.round(people / 22));
+  for (let i = 0; i < walking; i++) { const w = walkers[i], h = houses[w.h % Math.max(1, n)]; if (!h) break; const p = .5 - .5 * Math.cos((w.k + T * w.sp) * 6.283), x = h.x + (SQ.x + w.ox * 1.6 - h.x) * p * .8, y = h.y + 8 + (SQ.y + w.oy * 1.6 - h.y) * p * .8; circle(x, y, 2.2, '#24302f') }
+  // the five groups: the closer they stand, the more they trust him
+  GROUPS.forEach((g, i) => { const gap = q => 66 + 78 * Math.max(0, Math.min(1, .5 + q.fear - q.trust)), d = gap(lastTown.groups[g]) + (gap(t.groups[g]) - gap(lastTown.groups[g])) * mix, a = -Math.PI * .5 + (i + .5) * 1.2566, x = SQ.x + d * 1.18 * Math.cos(a), y = SQ.y + d * .86 * Math.sin(a);
+    for (let k = 0; k < 9; k++) circle(x + (k % 3) * 7 - 7 + (k % 2), y + Math.floor(k / 3) * 6 - 6 + (ev.has('riot') ? Math.sin(T * 14 + k) * 2 : 0), 3, '#24302f'); label(g, x, y + 28, 18) });
+  // Atheon: the only thing here that glows
+  const speaking = row && row.said.words && age < 6, beat = 1 + .06 * Math.sin(T * 2), R = (speaking ? 92 : 54) * beat, glow = c.createRadialGradient(SQ.x, SQ.y, 2, SQ.x, SQ.y, R); glow.addColorStop(0, 'rgba(255,236,170,1)'); glow.addColorStop(.25, 'rgba(240,178,50,.75)'); glow.addColorStop(1, 'rgba(240,178,50,0)'); circle(SQ.x, SQ.y, R, glow); circle(SQ.x, SQ.y, 7, '#fffbe8');
+  if (speaking && !calm) for (let i = 0; i < 3; i++) { const p = (age / 2.4 + i / 3) % 1; c.strokeStyle = `rgba(217,154,28,${.7 * (1 - p)})`; c.lineWidth = 2; c.beginPath(); c.ellipse(SQ.x, SQ.y, 20 + p * 250, 15 + p * 180, 0, 0, 7); c.stroke() }
+  // troubles
+  if (ev.has('riot')) for (let i = 0; i < 8; i++) { const p = (T * .9 + i / 8) % 1, a = i * .8, x = SQ.x + 130 * (1 - p) * Math.cos(a), y = SQ.y + 95 * (1 - p) * Math.sin(a) - 46 * Math.sin(p * Math.PI); circle(x, y, 3, '#24302f') }
+  if (ev.has('raid')) for (let i = 0; i < 12; i++) { const p = Math.min(1, age / 4), x = 560 + (i - 6) * 17, y = 60 + p * 62 + (i % 3) * 8; circle(x, y, 4, '#24302f'); circle(x + 5, y - 8, 4 + Math.sin(T * 12 + i), '#e2702a') }
+  if (ev.has('epidemic')) { c.fillStyle = `rgba(74,84,78,${.12 + .12 * shake})`; c.fillRect(0, 0, W, H) }
+  if (!t.people) label('The town is empty.', W / 2, 180, 34);
+  if (view) label(`Year ${view}`, 1120, 46, 24);
+}
+requestAnimationFrame(draw); poll();
+</script>
+</html>
