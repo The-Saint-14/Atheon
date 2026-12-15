@@ -1,0 +1,8 @@
+{
+  "years": 100,
+  "seed": 1,
+  "dry": false,
+  "status": "paused",
+  "why": "Paused by you.",
+  "resume_at": null
+}
