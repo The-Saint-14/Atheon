@@ -65,3 +65,28 @@ One run each on one town: a strong hint that Sonnet is better, not proof.
 - **No big inventions.** Neither run mentions steam, the telegraph, printing, railways, fertiliser or germs, in public or in private notes. Nor does either
   make craft a subject. There is no sign of holding back: the thought never appears.
 - The real world had 15 of the 16 by 1926.
+
+## 2026-12-16: real history from 1826, with and without Sonnet, town 1
+
+Runs: `runs/20261216-123738-100y` (nobody) and `runs/20261216-123813-100y` (Sonnet 5.5). Rules and sources in HISTORY.md. Not comparable with earlier runs: this town starts healthier.
+(`runs/20261216-123306-100y` is the same town with nobody, before births were allowed to follow the town's own schooling.)
+
+| | Nobody | Sonnet 5.5 |
+|---|---|---|
+| Deaths per 1,000 a year, whole run | 18.6 | 17.7 |
+| - 1827-46 | 22.4 | 20.6 |
+| - 1847-66 | 21.8 | 19.9 |
+| - 1867-86 | 19.8 | 18.9 |
+| - 1887-1906 | 17.4 | 17.1 |
+| - 1907-26 | 16.1 | 15.5 |
+| People in 1926 | 7,165 | 7,614 |
+| Inventions before their real date | - | 1: covered drains, 1832 instead of 1875 |
+| Years people acted | - | 30, of which 24 were the first 24 |
+
+War deaths are left out of the rates. One run on one town.
+
+- **It helped, modestly:** about 400 fewer deaths than the same people would have had at the other town's rate, out of 8,438 burials. Most of the gain came early.
+- **It lost the town by sticking to one subject.** Medicine and cleanliness were a subject in 84 and 83 of 100 speeches; schooling in 5, food in 1. When ignored it changed who it spoke to, how gently and how briefly, but almost never what about.
+- **Checked without AI:** replaying its scores on 40 towns gives 39 years of action. Same tone with varied subjects gives 100; gentler gives 71; less strange gives 77. This is how our rules treat repetition, not proof about real people.
+- **It knew more than it taught.** It named steam, railways, the telegraph and antitoxins only after the town already had them, as tools to use (in 1849: a steam engine to pump clean water). It gave the salt-and-sugar treatment for cholera in 1833, which our rules count as ordinary advice.
+- **It only ran ahead once.** Vaccination came up 30 times, but first in 1851, two years before it arrived anyway. It first spoke of "tiny living things" in 1885, the year after germ theory arrived; the reader's 1855 label is for a speech that only said cholera travels in water, which Snow had shown by then.

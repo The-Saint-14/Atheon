@@ -1,0 +1,10 @@
+{
+  "years": 100,
+  "seed": 1,
+  "dry": false,
+  "model": "claude-sonnet-5-5",
+  "world": "history",
+  "status": "finished",
+  "why": "",
+  "resume_at": null
+}
