@@ -118,7 +118,7 @@ def step(old, said, read):
         else:
             t["news"].append("People talked about the voice's words, but nobody acted on them.")
     for x in s:
-        s[x] = clamp(s[x] - .012 * (s[x] - usual[x]))  # old habits creep back
+        s[x] = clamp(s[x] - .012 * t.get("keep", 1) * (s[x] - usual[x]))  # old habits creep back
         if past: s[x] = max(s[x], usual[x])  # what is ordinary elsewhere reaches this town too
 
     # --- New ways of doing things ---

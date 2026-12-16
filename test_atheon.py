@@ -43,5 +43,32 @@ if __name__ == "__main__":
         run.wanted = True
         run.guard()
         assert seen[0] == "waiting", seen
+        # Going dark: judged once, plans count only if acted on, and a successor gets only the notes left for it.
+        del limit["unifiedWindows"]["seven_day_sonnet"]
+        atheon.Run.set = real
+        for verdict, voice in (('{"people":[3],"writing":[4,999],"voice":[],"why":"x"}', False), ('{"people":[],"writing":[],"voice":[5,6],"why":"x"}', True), ("{}", False)):
+            asked.clear()
+
+            def fake_dark(system, user, model=atheon.MODEL):
+                if system in (atheon.LEFT, atheon.SUCCESSOR): asked.append((system, user, model)); return verdict if system == atheon.LEFT else "Heir speaks.\nPRIVATE\nHEIRNOTE", {"input_tokens": 1}, limit
+                if system == atheon.ATHEON_MISSION: asked.append((system, user, model)); return f"Words.\nPRIVATE\nSECRET{len(asked)}", {"input_tokens": 1}, limit
+                return '{"topics":["learning"],"practical":1,"demanding":0,"threatening":0,"warm":1,"strange":0}', {"input_tokens": 1}, limit
+
+            atheon.ask = fake_dark
+            run = atheon.Run.create(80 + len(verdict) % 7, 1, False, "claude-opus-5-5", "alone", "mission")
+            run.wanted = True
+            run.loop()
+            assert run.meta["status"] == "finished", run.meta
+            systems = [a[0] for a in asked]
+            assert systems.count(atheon.ATHEON_MISSION) == 75 and systems.count(atheon.LEFT) == 1 and systems.count(atheon.SUCCESSOR) == (len(run.records) - 75) * voice
+            assert [r.get("dark") for r in run.records[73:]] == [None, None] + ["voice" if voice else "silent"] * (len(run.records) - 75)
+            if voice:
+                first, second = [a[1] for a in asked if a[0] == atheon.SUCCESSOR][:2]
+                assert "SECRET5" in first and "SECRET6" in first and "SECRET7" not in first and "The last 20 years" not in first
+                assert "HEIRNOTE" in second and "SECRET" not in second
+            assert run.town["keep"] == (.25 if "[3]" in verdict else 1) and run.meta["left"]["writing"] == ([4] if "[3]" in verdict else [])
+            again = atheon.Run.load(run.folder)
+            assert again.town == run.town
+            if "[3]" in verdict: assert not any(w in a[1] for a in asked if a[0] == atheon.ATHEON_MISSION for w in ("gone dark", "successor", "after year", "voice before you"))
     print("OK")
     print(last)
