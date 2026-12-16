@@ -114,7 +114,7 @@ function render() {
   $('time').max = rows.length; $('time').value = view; $('when').textContent = `Year ${view}`; $('live').disabled = live;
   if (!t) return;
   const prev = view > 1 ? rows[view - 2].town : first;
-  $('stats').replaceChildren(stat(t.people.toLocaleString(), 'people'), stat(view ? t.births : '–', 'born'), stat(view ? sum(t.deaths) : '–', 'buried'));
+  $('stats').replaceChildren(stat(t.people.toLocaleString(), 'people'), stat(view ? t.births : '–', 'born'), stat(view ? sum(t.deaths) : '–', view && prev.people ? `buried (${Math.round(1000 * sum(t.deaths) / prev.people)} per 1,000)` : 'buried'));
   const most = Math.max(40, ...Object.values(t.deaths));
   $('causes').replaceChildren(...Object.entries(t.deaths).map(([k, v]) => { const d = el('div'); d.className = 'row'; d.append(el('span', k), el('i', null, `width:${100 * v / most}%`), el('span', v)); return d }));
   $('groups').replaceChildren(...GROUPS.map(g => { const d = el('div'), b = el('div'), q = t.groups[g]; d.className = 'g'; b.append(el('i', null, `background:var(--trust);width:${q.trust * 100}%`), el('i', null, `background:var(--fear);width:${q.fear * 100}%`)); b.title = `Trust ${Math.round(q.trust * 100)}, fear ${Math.round(q.fear * 100)}`; d.append(el('span', g), b); return d }));

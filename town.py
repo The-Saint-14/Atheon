@@ -71,7 +71,7 @@ def new_town(seed, world="alone"):
             "skills": start,
             "groups": groups, "births": 0, "deaths": dict.fromkeys(CAUSES, 0), "moved": 0, "graves": 0,
             "events": [], "news": ["A voice was heard in the square. No one can say where it comes from."],
-            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": works, "taught": {}}
+            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": works, "taught": {}, "parents": start["learning"]}
 
 
 def step(old, said, read):
@@ -165,9 +165,11 @@ def step(old, said, read):
 
     # --- Births and deaths (per head, per year) ---
     crowding = clamp((n0 - 1500) / 4000)
-    t["births"] = round(n0 * (past.between(past.BIRTHS, year) / 1000 if past else .034) * (1 - .7 * hunger) * rng.uniform(.93, 1.07))
+    if past: t["parents"] += (s["learning"] - t["parents"]) / past.GROWING_UP  # schoolchildren become parents slowly
+    per_head = past.births(year, t["parents"]) / 1000 if past else .034
+    t["births"] = round(n0 * per_head * (1 - .7 * hunger) * rng.uniform(.93, 1.07))
     d = t["deaths"]
-    then = SICKNESS_THEN * (1 - past.BABIES * (1 - past.between(past.BIRTHS, year) / past.between(past.BIRTHS, 1843))) if past else 1
+    then = SICKNESS_THEN * (1 - past.BABIES * (1 - 1000 * per_head / past.between(past.BIRTHS, 1843))) if past else 1
     d["sickness"] = round(n0 * then * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "sickness") * rng.uniform(.9, 1.1))
     d["age and childbirth"] = round(n0 * .0088 * (1 - .25 * s["medicine"]) * effect(t, "childbed") * rng.uniform(.9, 1.1))
     d["hunger"] = round(n0 * .22 * hunger ** 1.3)

@@ -29,6 +29,14 @@ DEATHS_EARLY = [(1821, 23.7), (1841, 21.6)]
 BIRTHS = [(1821, 40.2), (1841, 35.6), (1853, 33.9), (1858, 34.4), (1863, 35.1), (1868, 35.3), (1873, 35.5), (1878, 35.3), (1883, 33.5), (1888, 31.4),
           (1893, 30.5), (1898, 29.3), (1903, 28.2), (1908, 26.3), (1913, 23.9), (1918, 21.5), (1923, 19.9), (1928, 16.7)]
 
+TREND_ENDS = 1876  # births follow the records up to here; then the town's own schooling decides
+GROWING_UP, SCHOOLED, FEWER, LOWEST = 35, .39, 3.0, 14.9  # shaped on the 1878-1925 records. See births()
+
+
+def births(year, parents):
+    """Per 1,000 people. parents: how schooled today's parents are. Schooled parents have fewer children, whenever that happens."""
+    return max(LOWEST, between(BIRTHS, min(year, TREND_ENDS)) * (1 - FEWER * max(0, parents - SCHOOLED)))
+
 
 def between(points, year):
     """Straight line between known years, flat outside them."""

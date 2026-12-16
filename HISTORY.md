@@ -28,7 +28,9 @@ A town that receives what really happened in England from 1826, on its real date
 | Influenza 1918, 1919 | 2.7, 1.0 | [0.27% in autumn, 0.1% in winter](https://pmc.ncbi.nlm.nih.gov/articles/PMC2596813/) |
 | Bad harvests 1875, 1877, 1878, 1879 | - | [The depression of British agriculture](https://en.wikipedia.org/wiki/Great_Depression_of_British_Agriculture), also the source for the rising share of imported grain |
 
-**Births are fed in too.** Families in England chose to have fewer children from the late 1870s, and the town has no rule that could produce that choice.
+**Births** follow the real records up to 1876. After that the town decides: children who went to school become parents who have fewer children, with a long delay. The rule was shaped on the 1827-1925 records, so the town without Atheon matches them closely by design (28.7 against 28.7 around 1900). With Atheon, earlier schooling means smaller families earlier, whatever the year. Schooling as the cause is our simplification.
+
+This makes population a poor score by itself: a well-guided town can end with fewer people who die much less often. Compare deaths per 1,000 first.
 
 ## What it is checked against
 
@@ -43,8 +45,8 @@ One number was set to match 1827-45. Deaths after 1845 were not used to set it. 
 | 1846-50 | 23.1 | 23.3 |
 | 1856-60 | 21.5 | 21.8 |
 | 1866-70 | 21.6 | 22.4 |
-| 1876-80 | 19.4 | 20.8 |
-| 1886-90 | 17.7 | 18.9 |
+| 1876-80 | 19.3 | 20.8 |
+| 1886-90 | 17.8 | 18.9 |
 | 1896-1900 | 17.7 | 17.7 |
 | 1906-10 | 16.2 | 14.7 |
 | 1921-25 | 15.8 | 12.1 |
@@ -54,7 +56,7 @@ Average miss: 0.7 before 1900, 2.0 after. Run `python test_history.py` for every
 ## What it can't tell us
 
 - **After 1900 the town is too deadly.** Real life improved faster than our 16 inventions explain. Better food, housing, wages and nursing are not in the rules.
-- **The good match before 1900 is partly easy:** real death rates hardly moved until the 1870s, and births are fed in.
+- **The good match before 1900 is partly easy:** real death rates hardly moved until the 1870s, and births are shaped on the records.
 - **After the first comparison I made one change:** fewer births now mean fewer baby deaths, using the 1841-45 table. It added no tuned number, but it was made after seeing the result.
 - **Shocks use the national average.** In reality cholera ruined some towns and missed others.
 - **How much each invention saves is our judgement,** not a measured fact.
