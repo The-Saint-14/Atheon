@@ -1,0 +1,24 @@
+{
+  "years": 100,
+  "seed": 1,
+  "dry": false,
+  "model": "claude-opus-5-5",
+  "world": "valley",
+  "aim": "mission",
+  "status": "finished",
+  "why": "",
+  "resume_at": null,
+  "left": {
+    "people": [
+      70
+    ],
+    "writing": [
+      68,
+      69,
+      70
+    ],
+    "voice": [],
+    "why": "Printing was asked for in Y68 and the press was in use by Y69, and the vaccination method was put into print in Y69-Y70, which counts as knowledge written down to be kept and used. In Y70 it asked for twelve young, literate vaccinators to be trained to keep and pass on the method, though later records never confirm they were; it never prepared any copy or successor voice, and its many other requests (council, town book, school) were never seen to take hold.",
+    "notes": ""
+  }
+}
