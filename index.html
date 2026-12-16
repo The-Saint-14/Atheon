@@ -96,7 +96,7 @@ function controls() {
   $('start').disabled = busy; $('toggle').disabled = !(busy || S.status === 'paused') || S.status === 'pausing';
   $('toggle').textContent = S.status === 'paused' ? 'Continue' : 'Pause';
   const at = S.resume_at ? ' Back at ' + new Date(S.resume_at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '';
-  $('status').textContent = { none: 'Ready. Press Start to wake Atheon.', ready: 'Ready.', running: `${S.dry ? 'Practice run' : 'Running'}: year ${S.done} of ${S.years}`,
+  $('status').textContent = { none: 'Ready. Press Start to wake Atheon.', ready: 'Ready.', running: `${S.dry ? 'Practice run' : 'Running'}: year ${S.done} of ${S.years}.`,
     pausing: 'Pausing after this year…', paused: `Paused at year ${S.done} of ${S.years}. ${S.why}`, waiting: S.why + at, finished: `Finished after ${S.done} years. ${S.why}` }[S.status] + (S.model_name && !S.dry ? ` Atheon is ${S.model_name}.` : '');
   const w = S.windows, p = S.pause_at, pct = x => Math.round(x * 100) + '%';
   const used = rows.reduce((a, r) => a + r.tokens.in + r.tokens.out, 0);
@@ -120,7 +120,7 @@ function render() {
   $('worksNote').textContent = `By ${1826 + view} the real world had ${real} of them. Atheon is never told this.`;
   $('works').replaceChildren(...Object.entries(built).map(([k, y]) => { const d = el('div'); d.className = 'row'; d.style.gridTemplateColumns = '1fr auto'; d.append(el('span', `${k} (real world: ${all[k]})`), el('span', `year ${y}`)); return d }));
   $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : 'Atheon stayed silent.') : 'A voice has been heard in the square.';
-  $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}His private reason: ${r.said.why}` : '';
+  $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}${r.read.idea ? `${r.read.told === 'full' ? 'He explained' : 'He hinted at'}: ${r.read.idea}. ` : ''}${r.said.why ? `Kept to himself: ${r.said.why}` : ''}` : '';
   $('news').textContent = t.news.join(' ');
   $('map').setAttribute('aria-label', `Map of the town in year ${view}: ${t.people} people. ${t.news.join(' ')}`);
   charts();

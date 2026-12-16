@@ -13,7 +13,7 @@ SICKNESSES = ("fever", "smallpox", "cholera", "a coughing sickness")
 
 
 # name: (skills needed, what it does, when the real world had it). Dates are only for the page and never reach Atheon.
-# A town works it out alone once it is well past the need; explained by a voice it trusts, TAUGHT sooner.
+# A town works it out alone once it is well past the need; pointed at by a voice it trusts, sooner; told in full, sooner still.
 WORKS = {
     "crop rotation": ({"food": .28}, {"yield": 1.05}, "before 1826"),
     "covered drains": ({"cleanliness": .22, "craft": .26}, {"sickness": .94}, "before 1826"),
@@ -32,7 +32,7 @@ WORKS = {
     "antitoxins": ({"medicine": .50, "learning": .64}, {"epidemic": .8}, "1890"),
     "penicillin": ({"medicine": .60, "learning": .75, "craft": .50}, {"sickness": .8, "epidemic": .8}, "1928"),
 }
-TAUGHT = .10
+TAUGHT = {"hint": .05, "full": .10}
 LACK = {"food": "the farmers do not yet know enough", "cleanliness": "the town is still too filthy", "medicine": "no one here is skilled enough with the sick",
         "craft": "the workshops cannot make it yet", "learning": "too few here have the schooling", "order": "no one can agree who should build it"}
 
@@ -63,14 +63,14 @@ def new_town(seed):
             "skills": dict(START),
             "groups": groups, "births": 0, "deaths": dict.fromkeys(CAUSES, 0), "moved": 0, "graves": 0,
             "events": [], "news": ["A voice was heard in the square. No one can say where it comes from."],
-            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": {}, "taught": []}
+            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": {}, "taught": {}}
 
 
 def step(old, said, read):
     """One year passes. `read` is how the words come across: topics, practical, demanding, threatening, warm, strange."""
     t = {**old, "skills": dict(old["skills"]), "groups": {k: dict(v) for k, v in old["groups"].items()},
          "deaths": dict.fromkeys(CAUSES, 0), "events": [], "news": [], "worries": {}, "followed": None, "unrest": False,
-         "works": dict(old["works"]), "taught": list(old["taught"])}
+         "works": dict(old["works"]), "taught": dict(old["taught"])}
     t["year"] += 1
     rng = random.Random(f"year-{t['seed']}-{t['year']}")  # per year, so a paused run resumes identically
     s, n0 = t["skills"], t["people"]
@@ -111,11 +111,11 @@ def step(old, said, read):
     # --- New ways of doing things ---
     idea = read.get("idea")
     if t["followed"] and idea in WORKS and idea not in t["works"]:
-        if idea not in t["taught"]: t["taught"].append(idea)
-        gap = {k: v - TAUGHT - s[k] for k, v in WORKS[idea][0].items()}
+        help_ = t["taught"][idea] = max(t["taught"].get(idea, 0), TAUGHT[read.get("told") or "full"])
+        gap = {k: v - help_ - s[k] for k, v in WORKS[idea][0].items()}
         if max(gap.values()) > 0: t["news"].append(f"Some tried the voice's idea of {idea}, but {LACK[max(gap, key=gap.get)]}.")
     for name, (needs, _, _) in WORKS.items():
-        if name not in t["works"] and all(s[k] >= v - TAUGHT * (name in t["taught"]) for k, v in needs.items()):
+        if name not in t["works"] and all(s[k] >= v - t["taught"].get(name, 0) for k, v in needs.items()):
             t["works"][name] = t["year"]
             t["news"].append(f"The town now has something new: {name}.")
             break  # one a year
