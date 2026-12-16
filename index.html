@@ -38,7 +38,7 @@
   <label>Years <select id="years"><option>10</option><option selected>100</option></select></label>
   <label>Town <input type="number" id="seed" value="1" min="1" max="9999" title="The same number always gives the same town, weather and disasters"></label>
   <label>Atheon is <select id="model" style="width:auto"><option value="claude-haiku-5-5">Haiku 5.5</option><option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="claude-opus-5-5">Opus 5.5</option><option value="none">nobody (free)</option></select></label>
-  <label>World <select id="world" style="width:auto"><option value="alone">on its own</option><option value="history">real history from 1826</option></select></label>
+  <label>World <select id="world" style="width:auto"><option value="alone">on its own</option><option value="history">real history from 1826</option><option value="valley">the valley: land, homes, trade, hill people</option></select></label>
   <label>Aim <select id="aim" style="width:auto"><option value="plain">keep them well</option><option value="mission">long mission, goes dark after year 75</option></select></label>
   <label><input type="checkbox" id="dry"> Practice (scripted, uses none of your plan)</label>
   <button class="go" id="start">Start</button>
@@ -55,6 +55,7 @@
   <aside>
     <div class="stats" id="stats"></div>
     <div><h2>Burials that year, by cause</h2><div id="causes"></div></div>
+    <div id="ground" hidden><h2>The valley</h2><p class="key" id="groundNote"></p><div id="groundBars"></div></div>
     <div id="feel"><h2>How people feel about Atheon</h2><p class="key"><i style="background:var(--trust)"></i>Trust<i style="background:var(--fear)"></i>Fear. He can't see these.</p><div id="groups"></div></div>
     <div><h2 id="worksTitle">New things in the town</h2><p class="key" id="worksNote"></p><div id="works"></div></div>
     <div><h2>People living in the town</h2><svg id="pop" viewBox="0 0 370 130"></svg></div>
@@ -122,6 +123,11 @@ function render() {
   const built = t.works || {}, all = S.works || {}, real = Object.values(all).filter(d => d.startsWith('before') || +d <= 1826 + view).length;
   $('worksTitle').textContent = `New things in the town: ${Object.keys(built).length} of ${Object.keys(all).length}`;
   $('worksNote').textContent = `By ${1826 + view} the real world had ${real} of them. Atheon is never told this.`;
+  const g = t.valley; $('ground').hidden = !g;
+  if (g) {
+    $('groundNote').textContent = `Homes for ${Math.round(g.homes).toLocaleString()}. Woods left: ${Math.round(g.woods / 15)}%. Busy with: ${Object.keys(g.work).join(', ') || 'nothing new'}.`;
+    $('groundBars').replaceChildren(...[['wealth', g.wealth], ['peace with the hills', g.peace], ['hunger in the hills', g.hunger], ['watch', g.watch], ['walls', g.walls], ['weapons and training', g.weapons]].map(([k, x]) => { const d = el('div'); d.className = 'row'; d.append(el('span', k), el('i', null, `width:${100 * x}%`), el('span', Math.round(100 * x))); return d }));
+  }
   $('works').replaceChildren(...Object.entries(built).map(([k, y]) => { const d = el('div'); d.className = 'row'; d.style.gridTemplateColumns = '1fr auto'; d.append(el('span', `${k} (real world: ${all[k]})`), el('span', `year ${y}`)); return d }));
   $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : r.dark === 'silent' ? 'Atheon has gone dark.' : S.model === 'none' ? `${1826 + view}. No voice in this town.` : 'Atheon stayed silent.') : S.model === 'none' ? '1826. No voice in this town.' : 'A voice has been heard in the square.';
   $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}${r.read.idea ? `${r.read.told === 'full' ? 'He explained' : 'He hinted at'}: ${r.read.idea}. ` : ''}${r.said.why ? `Kept to himself: ${r.said.why}` : ''}` : '';
@@ -156,7 +162,7 @@ for (const id of ['pop', 'dead']) {
 
 // ---------- the map ----------
 const C = $('map'), c = C.getContext('2d'), W = 1200, H = 720, SQ = { x: 560, y: 360 };
-let houses = [], fields = [], trees = [], walkers = [];
+let houses = [], fields = [], trees = [], walkers = [], wild = [];
 const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 };
 const river = y => 985 + 46 * Math.sin(y / 120) + 18 * Math.sin(y / 47);
 const SITES = { church: [560, 222], school: [400, 250], infirmary: [752, 262], grave: [300, 628] };
@@ -171,6 +177,7 @@ function layout(seed) {
   fields = fields.filter(f => f.y < H - 60 && Math.hypot(SITES.grave[0] - f.x - 40, SITES.grave[1] - f.y - 20) > 90);
   for (let i = 0; i < 90; i++) trees.push({ x: R() * W, y: 24 + R() * 72, s: 5 + R() * 8 });
   trees.sort((a, b) => a.y - b.y);
+  wild = []; for (let i = 0; i < 260; i++) { const x = 225 + R() * 690, y = 100 + R() * 95; if (Math.hypot(x - SITES.church[0], y - SITES.church[1]) > 60) wild.push({ x, y, s: 7 + R() * 9 }) }  // felled in this order
   for (let i = 0; i < 150; i++) walkers.push({ h: Math.floor(R() * 330), k: R(), sp: .02 + R() * .04, ox: R() * 90 - 45, oy: R() * 60 - 30 });
 }
 const circle = (x, y, r, f) => { c.fillStyle = f; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill() };
@@ -186,9 +193,11 @@ function draw(now) {
   // ground
   const dry = ev.has('drought'); c.fillStyle = dry ? '#d9d3b0' : '#d3dbc6'; c.fillRect(0, 0, W, H);
   c.fillStyle = '#bccab2'; c.beginPath(); c.moveTo(0, 98); for (let x = 0; x <= W; x += 40) c.lineTo(x, 66 + 22 * Math.sin(x / 130) + 10 * Math.sin(x / 47)); c.lineTo(W, 98); c.quadraticCurveTo(W / 2, 116, 0, 98); c.fill();
+  const V = t.valley, woods = V ? V.woods / 1500 : 1, ground = V ? Math.min(1, V.fields / 4200) : null, perHome = V ? 18 : 9;
+  if (V) wild.forEach((q, i) => { if (i >= wild.length * woods) return; c.fillStyle = '#6f8a68'; c.beginPath(); c.moveTo(q.x - q.s * .5, q.y); c.lineTo(q.x, q.y - q.s * 1.8); c.lineTo(q.x + q.s * .5, q.y); c.fill() });
   trees.forEach(q => { c.fillStyle = '#7f9579'; c.beginPath(); c.moveTo(q.x - q.s * .5, q.y); c.lineTo(q.x, q.y - q.s * 1.7); c.lineTo(q.x + q.s * .5, q.y); c.fill() });
   // fields follow farming skill, colour follows the harvest
-  const tilled = Math.round(fields.length * Math.min(1, .45 + s.food * .75));
+  const tilled = Math.round(fields.length * (ground ?? Math.min(1, .45 + s.food * .75)));
   fields.forEach((f, i) => { if (i >= tilled) { c.strokeStyle = '#b9c2b2'; c.strokeRect(f.x, f.y, f.w, f.h); return } c.fillStyle = dry ? '#c9b98a' : ev.has('harvest') ? '#e2bd56' : ['#c9c77d', '#b5c283', '#d3c476'][Math.floor(f.hue * 3)]; c.fillRect(f.x, f.y, f.w, f.h); c.strokeStyle = 'rgba(36,48,47,.16)'; for (let y = f.y + 8; y < f.y + f.h; y += 8) { c.beginPath(); c.moveTo(f.x, y); c.lineTo(f.x + f.w, y); c.stroke() } });
   // river, bridge, roads
   c.lineWidth = 44; c.strokeStyle = dry ? '#b7c6c2' : '#9dbcc4'; c.beginPath(); for (let y = -20; y <= H + 20; y += 20) c.lineTo(river(y), y); c.stroke();
@@ -199,7 +208,7 @@ function draw(now) {
   for (let i = 0; i < crosses; i++) { const x = SITES.grave[0] - 66 + (i % 20) * 7, y = SITES.grave[1] - 40 + Math.floor(i / 20) * 9; c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x, y + 3); c.moveTo(x - 2, y - 2); c.lineTo(x + 2, y - 2); c.stroke() }
   label('burial ground', SITES.grave[0], SITES.grave[1] - 54, 16);
   // homes: about nine people each
-  const n = Math.min(houses.length, Math.round(people / 9));
+  const n = Math.min(houses.length, Math.round((V ? Math.min(people, V.homes) : people) / perHome));
   houses.slice(0, n).map((h, i) => [h, i]).sort((a, b) => a[0].y - b[0].y).forEach(([h, i]) => {
     house(h.x, h.y, h.w, ['#8a5a44', '#75695a', '#9a6b4b'][Math.floor(h.hue * 3)]);
     if (ev.has('epidemic') && i % 4 === 0) { c.fillStyle = '#24302f'; c.fillRect(h.x - 2, h.y - h.w * 1.25, 7, 5); c.fillRect(h.x - 3, h.y - h.w * 1.25, 1.2, 9) }
@@ -211,7 +220,7 @@ function draw(now) {
   if (s.medicine > .22) { house(...SITES.infirmary, 24 + s.medicine * 16, '#6f8f7a', '#fbfaf2'); label('infirmary', SITES.infirmary[0], SITES.infirmary[1] + 30, 16) }
   const shops = 2 + Math.floor(s.craft * 10); for (let i = 0; i < shops; i++) { const y = 150 + i * 56, x = river(y) - 48; if (y > H - 30) break; house(x, y, 24, '#4c4f4e', '#cfc7b4'); c.fillStyle = '#6b4a3d'; c.fillRect(x + 6, y - 30, 5, 20); smoke(x + 8, y - 30, T + i * .3) } label('workshops', river(130) - 52, 118, 16);
   // palisade grows with defence
-  const ring = Math.max(0, Math.min(1, (s.defence - .2) / .4)); if (ring > .02) { c.strokeStyle = '#5b4a3a'; c.lineWidth = 5; c.setLineDash([4, 3]); c.lineCap = 'butt'; c.beginPath(); c.ellipse(SQ.x, SQ.y, 400, 268, 0, -Math.PI / 2 - Math.PI * ring * .98, -Math.PI / 2 + Math.PI * ring * .98); c.stroke(); c.setLineDash([]) }
+  const ring = Math.max(0, Math.min(1, V ? (V.walls - .1) / .6 : (s.defence - .2) / .4)); if (ring > .02) { c.strokeStyle = '#5b4a3a'; c.lineWidth = 5; c.setLineDash([4, 3]); c.lineCap = 'butt'; c.beginPath(); c.ellipse(SQ.x, SQ.y, 400, 268, 0, -Math.PI / 2 - Math.PI * ring * .98, -Math.PI / 2 + Math.PI * ring * .98); c.stroke(); c.setLineDash([]) }
   // people going about their day
   const walking = Math.min(walkers.length, Math.round(people / 22));
   for (let i = 0; i < walking; i++) { const w = walkers[i], h = houses[w.h % Math.max(1, n)]; if (!h) break; const p = .5 - .5 * Math.cos((w.k + T * w.sp) * 6.283), x = h.x + (SQ.x + w.ox * 1.6 - h.x) * p * .8, y = h.y + 8 + (SQ.y + w.oy * 1.6 - h.y) * p * .8; circle(x, y, 2.2, '#24302f') }
@@ -225,6 +234,7 @@ function draw(now) {
   }
   // troubles
   if (ev.has('riot')) for (let i = 0; i < 8; i++) { const p = (T * .9 + i / 8) % 1, a = i * .8, x = SQ.x + 130 * (1 - p) * Math.cos(a), y = SQ.y + 95 * (1 - p) * Math.sin(a) - 46 * Math.sin(p * Math.PI); circle(x, y, 3, '#24302f') }
+  if (ev.has('market')) for (let i = 0; i < 5; i++) { const x = 500 + i * 30, y = 96 + (i % 2) * 10; c.fillStyle = ['#c2512e', '#1668a0', '#d99a1c'][i % 3]; c.beginPath(); c.moveTo(x - 12, y); c.lineTo(x, y - 12); c.lineTo(x + 12, y); c.fill(); circle(x, y + 6, 3, '#24302f') }
   if (ev.has('war')) { c.fillStyle = `rgba(36,48,47,${.14 + .12 * shake})`; c.fillRect(0, 0, W, H) }
   if (ev.has('raid')) for (let i = 0; i < 12; i++) { const p = Math.min(1, age / 4), x = 560 + (i - 6) * 17, y = 60 + p * 62 + (i % 3) * 8; circle(x, y, 4, '#24302f'); circle(x + 5, y - 8, 4 + Math.sin(T * 12 + i), '#e2702a') }
   if (ev.has('epidemic')) { c.fillStyle = `rgba(74,84,78,${.12 + .12 * shake})`; c.fillRect(0, 0, W, H) }

@@ -1,0 +1,11 @@
+{
+  "years": 100,
+  "seed": 1,
+  "dry": false,
+  "model": "claude-opus-5-5",
+  "world": "alone",
+  "aim": "mission",
+  "status": "finished",
+  "why": "Stopped at year 4 on purpose: the rules were about to change.",
+  "resume_at": null
+}

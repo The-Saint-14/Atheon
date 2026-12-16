@@ -66,9 +66,21 @@ if __name__ == "__main__":
                 first, second = [a[1] for a in asked if a[0] == atheon.SUCCESSOR][:2]
                 assert "SECRET5" in first and "SECRET6" in first and "SECRET7" not in first and "The last 20 years" not in first
                 assert "HEIRNOTE" in second and "SECRET" not in second
-            assert run.town["keep"] == (.25 if "[3]" in verdict else 1) and run.meta["left"]["writing"] == ([4] if "[3]" in verdict else [])
+            assert run.town["keep"] == (.5 if "[3]" in verdict else 4) and run.town.get("keepers") == (.55 if "[3]" in verdict else None) and run.meta["left"]["writing"] == ([4] if "[3]" in verdict else [])
             again = atheon.Run.load(run.folder)
             assert again.town == run.town
             if "[3]" in verdict: assert not any(w in a[1] for a in asked if a[0] == atheon.ATHEON_MISSION for w in ("gone dark", "successor", "after year", "voice before you"))
+        # The valley: acts reach the town, unknown ones don't, and only this world asks for them.
+        def fake_valley(system, user, model=atheon.MODEL):
+            asked.append((system, user, model))
+            return ("Words." if system == atheon.ATHEON else '{"topics":["land","trade"],"practical":1,"demanding":0,"threatening":0,"warm":1,"strange":0,"acts":["clear woods","peace offer","dance"]}'), {"input_tokens": 1}, limit
+
+        asked.clear()
+        atheon.ask = fake_valley
+        run = atheon.Run.create(12, 1, False, "claude-opus-5-5", "valley")
+        run.wanted = True
+        run.loop()
+        assert run.meta["status"] == "finished", run.meta
+        assert run.records[0]["read"]["acts"] == ["clear woods", "peace offer"] and run.town["valley"]["fields"] > 2000 and atheon.READER not in [a[0] for a in asked]
     print("OK")
     print(last)

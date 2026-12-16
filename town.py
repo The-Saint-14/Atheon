@@ -6,6 +6,8 @@ place or event. Everything under "groups" and "skills" is hidden from Atheon; ob
 """
 import random
 
+import valley
+
 TOPICS = ("food", "cleanliness", "medicine", "craft", "defence", "learning", "order")
 GROUPS = ("farmers", "labourers", "workshop owners", "clergy", "officials")
 CAUSES = ("sickness", "epidemic", "hunger", "age and childbirth", "violence", "accident")
@@ -54,11 +56,12 @@ SICKNESS_THEN = .79  # the one number fitted to records: deaths in 1827-45 only.
 
 
 def new_town(seed, world="alone"):
-    """world: "alone" (nothing arrives from outside) or "history" (what happened in England from 1826, on its dates)."""
+    """world: "alone" (nothing arrives from outside), "history" (what happened in England from 1826, on its dates)
+    or "valley" (alone, but with ground to clear, homes, wealth and neighbours in the hills)."""
     rng = random.Random(f"town-{seed}")
     groups = {}
     for g in GROUPS:
-        cares = rng.sample(TOPICS, 2)
+        cares = rng.sample(TOPICS + valley.EXTRA if world == "valley" else TOPICS, 2)
         groups[g] = {"trust": rng.uniform(.10, .35), "fear": rng.uniform(.35, .75), "cares": cares,
                      "sway": rng.uniform(.6, 1.4),    # how many others follow them
                      "pride": rng.uniform(.2, 1.0),   # how much they resent being ordered about
@@ -67,11 +70,13 @@ def new_town(seed, world="alone"):
         import history
         start, works = history.country(1826), {w: 0 for w, y in history.ARRIVES.items() if y <= 1826}
     else: start, works = dict(START), {}
+    if world == "valley": start = {**START, **valley.SKILLS}
     return {"seed": seed, "world": world, "year": 0, "people": 2000, "grain": .5, "land": 1950,
             "skills": start,
             "groups": groups, "births": 0, "deaths": dict.fromkeys(CAUSES, 0), "moved": 0, "graves": 0,
             "events": [], "news": ["A voice was heard in the square. No one can say where it comes from."],
-            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": works, "taught": {}, "parents": start["learning"]}
+            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": works, "taught": {}, "parents": start["learning"],
+            **({"valley": valley.start()} if world == "valley" else {})}
 
 
 def step(old, said, read):
@@ -82,13 +87,15 @@ def step(old, said, read):
     t["year"] += 1
     rng = random.Random(f"year-{t['seed']}-{t['year']}")  # per year, so a paused run resumes identically
     s, n0 = t["skills"], t["people"]
+    v = None
+    if "valley" in old: v = t["valley"] = {**old["valley"], "work": dict(old["valley"]["work"])}
     past = None
     if t.get("world") == "history":
         import history as past
-    year, usual = 1826 + t["year"], past.country(1826 + t["year"]) if past else START
+    year, usual = 1826 + t["year"], past.country(1826 + t["year"]) if past else {**START, **valley.SKILLS} if v else START
     speaking = bool(said["words"].strip())
     read = {"topics": [], "practical": 0, "demanding": 0, "threatening": 0, "warm": 0, "strange": 0, **(read if speaking else {})}
-    topics = [x for x in read["topics"] if x in TOPICS][:2] if speaking else []
+    topics = [x for x in read["topics"] if x in TOPICS + (valley.EXTRA if v else ())][:2] if speaking else []
 
     # --- People react to the voice ---
     stale = max((old["recent"].count(x) for x in topics), default=0) / 6  # heard it all before
@@ -98,9 +105,9 @@ def step(old, said, read):
         cares = any(x in g["cares"] for x in topics)
         ignored = old["worries"].get(name) and old["worries"][name] not in topics
         g["trust"] += heard * ((1 - g["trust"]) ** 1.5 * (.07 * read["practical"] * (1 - stale) + .03 * read["warm"] + .07 * cares)
-                               - .20 * read["threatening"] - .06 * read["strange"]
+                               - .20 * read["threatening"] - (.02 if v else .06) * read["strange"]
                                - .08 * g["pride"] * read["demanding"]) - .04 * bool(ignored) - .03 * (g["trust"] - .12)
-        g["fear"] += heard * (.30 * read["threatening"] + .12 * g["nerves"] * read["strange"]
+        g["fear"] += heard * (.30 * read["threatening"] + (.05 if v else .12) * g["nerves"] * read["strange"]
                               - .05 * read["warm"]) - .06 * (g["fear"] - .15) - .03 * g["trust"]
         g["trust"], g["fear"] = clamp(g["trust"]), clamp(g["fear"])
 
@@ -111,15 +118,23 @@ def step(old, said, read):
         effort = clamp(support * 2.2) * read["practical"] * (1 - .6 * stale)
         for x in topics:
             ceiling = 1 if x == "learning" else .45 + .55 * s["learning"]  # progress stalls without schooling
-            s[x] += .16 * effect(t, "teach") * effort / len(topics) * max(0, ceiling - s[x])
+            paid = 1 + .25 * v["wealth"] if v and x in ("learning", "cleanliness", "medicine", "craft") else 1  # money pays teachers and masons
+            s[x] += .16 * paid * effect(t, "teach") * effort / len(topics) * max(0, ceiling - s[x])
         if effort > .12:
             t["followed"] = topics[0]
             t["news"].append(f"People acted on what the voice said about {' and '.join(topics)}.")
         else:
             t["news"].append("People talked about the voice's words, but nobody acted on them.")
+    if t.get("keepers") and not speaking:  # people he trained carry on, one subject a year, with less force than he had
+        mine = list(s)[t["year"] % len(s)]
+        s[mine] += .16 * effect(t, "teach") * t["keepers"] * max(0, (1 if mine == "learning" else .45 + .55 * s["learning"]) - s[mine])
+        t["news"].append("Those who keep the voice's teaching went on with the work.")
     for x in s:
-        s[x] = clamp(s[x] - .012 * t.get("keep", 1) * (s[x] - usual[x]))  # old habits creep back
+        s[x] = clamp(s[x] - (.006 if v else .012) * t.get("keep", 1) * (s[x] - usual[x]))  # old habits creep back
         if past: s[x] = max(s[x], usual[x])  # what is ordinary elsewhere reaches this town too
+
+    if v and t.get("keepers") and not speaking: busy = valley.get_to_work(t, valley.KEEP_UP.get(mine, ()), t["keepers"], rng)
+    else: busy = valley.get_to_work(t, read.get("acts") or [] if t["followed"] else [], effort if topics else 0, rng) if v else 0
 
     # --- New ways of doing things ---
     idea = read.get("idea")
@@ -133,7 +148,8 @@ def step(old, said, read):
             t["news"].append(f"Something new has come to the town from outside: {name}.")
     for name, (needs, _, _) in WORKS.items():
         if past and name not in t["taught"]: continue  # before its real date, only a voice can bring it
-        if name not in t["works"] and all(s[k] >= v - t["taught"].get(name, 0) for k, v in needs.items()):
+        alone = valley.ALONE if v and name not in t["taught"] else 0
+        if name not in t["works"] and all(s[k] >= need + alone - t["taught"].get(name, 0) for k, need in needs.items()):
             t["works"][name] = t["year"]
             t["news"].append(f"The town now has something new: {name}.")
             break  # one a year
@@ -143,16 +159,22 @@ def step(old, said, read):
         t["unrest"] = True
         t["events"].append("riot")
         t["news"].append(f"A crowd of {angriest} threw stones in the square at night.")
-        t["deaths"]["violence"] += round(n0 * .0005 * rng.random() * 3)
+        t["deaths"]["violence"] += round(n0 * .0005 * rng.random() * 3 * (1 + 5 * v["weapons"] if v else 1))
 
     # --- Food ---
     weather = clamp(rng.gauss(1, .14), .55, 1.35)
     if past and year in past.BAD_HARVESTS: weather = min(weather, .78)
     if weather < .8: t["events"].append("drought"); t["news"].append("The rains failed and the harvest was poor.")
     if weather > 1.18: t["events"].append("harvest"); t["news"].append("The harvest was the best in years.")
+    if v: t["land"] = v["fields"]
     fed = t["land"] * (.92 + 1.1 * s["food"] + .25 * s["craft"]) * effect(t, "yield") * weather / n0  # 1.0 = everyone eats this year
     if past: fed += past.between(past.IMPORTED, year)  # grain bought from abroad
-    if rng.random() < .10 and not past:
+    if v:
+        fed -= busy
+        fed -= valley.neighbours(t, weather, rng)
+        if "raid" in t["events"]: worry(t, "defence", rng)
+        if valley.crowded(t) > .08 and rng.random() < .3: worry(t, "land", rng)
+    elif rng.random() < .10 and not past:
         taken = .25 * (1 - s["defence"]) * effect(t, "raid")
         fed -= taken
         t["events"].append("raid")
@@ -160,6 +182,10 @@ def step(old, said, read):
         t["deaths"]["violence"] += round(n0 * .012 * (1 - s["defence"]) * rng.random())
         worry(t, "defence", rng)
     store = t["grain"] * .85 + fed - 1
+    if v and store < 0:  # the town buys what it can
+        bought = min(-store, .4 * v["wealth"])
+        store += bought
+        v["wealth"] -= bought
     hunger, t["grain"] = clamp(-store, 0, .6), clamp(store, 0, 1.5)
     if hunger > .05: t["events"].append("famine"); t["news"].append("There was not enough to eat."); worry(t, "food", rng)
 
@@ -170,7 +196,7 @@ def step(old, said, read):
     t["births"] = round(n0 * per_head * (1 - .7 * hunger) * rng.uniform(.93, 1.07))
     d = t["deaths"]
     then = SICKNESS_THEN * (1 - past.BABIES * (1 - 1000 * per_head / past.between(past.BIRTHS, 1843))) if past else 1
-    d["sickness"] = round(n0 * then * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "sickness") * rng.uniform(.9, 1.1))
+    d["sickness"] = round(n0 * then * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "sickness") * (1 + .5 * valley.crowded(t) if v else 1) * rng.uniform(.9, 1.1))
     d["age and childbirth"] = round(n0 * .0088 * (1 - .25 * s["medicine"]) * effect(t, "childbed") * rng.uniform(.9, 1.1))
     d["hunger"] = round(n0 * .22 * hunger ** 1.3)
     d["accident"] = round(n0 * .0012 * (1 + s["craft"]) * rng.uniform(.5, 1.5))
@@ -203,7 +229,8 @@ def step(old, said, read):
         g = t["groups"]["labourers"]; g["fear"] = clamp(g["fear"] + .06)
         t["news"].append("New tools stand in the workshops, and labourers ask who will still be needed.")
         t["worries"]["labourers"] = "order"
-    t["moved"] = round(n0 * clamp(.006 * (s["craft"] - .25) + .004 * (s["order"] - .35) - .10 * hunger - .01 * t["unrest"], -.06, .02))
+    t["moved"] = round(n0 * clamp(.006 * (s["craft"] - .25) + .004 * (s["order"] - .35) - .10 * hunger - .01 * t["unrest"] + ((.01 * (v["wealth"] - .2) - .03 * valley.crowded(t)) if v else 0), -.06, .02))
+    if v: valley.year_end(t, fed)
     t["people"] = max(0, n0 + t["births"] - sum(d.values()) + t["moved"])
     t["graves"] += sum(d.values())
     if t["people"] < 100: t["people"] = 0; t["news"].append("The last families left. The town is empty.")
@@ -233,9 +260,11 @@ def observe(t):
                + level(s["medicine"], "left to prayer and old remedies", "given simple care", "nursed by trained people", "treated by skilled doctors") + ".")
     out.append("Children: " + level(s["learning"], "hardly any can read", "some can read", "most can read", "all are schooled") + ". Workshops: "
                + level(s["craft"], "everything is made by hand", "hand tools, horses and a water wheel", "good machines", "fine, exact machines") + ".")
+    if "valley" in t: out.append(valley.look(t))
     if t["works"]: out.append("New things in use here: " + ", ".join(t["works"]) + ".")
     talk = {"food": "where next winter's bread will come from", "cleanliness": "the filth in the lanes", "medicine": "the sick and who will tend them",
-            "defence": "raiders and the unguarded road", "order": "who decides things in this town", "learning": "the children", "craft": "work"}
+            "defence": "raiders and the unguarded road", "order": "who decides things in this town", "learning": "the children", "craft": "work",
+            "land": "where their children will live", "trade": "prices and the market"}
     for name, g in t["groups"].items():
         mood = g["fear"] - g["trust"]
         line = ("cross the street to avoid the square" if mood > .4 else "fall silent when you are mentioned" if mood > .15
