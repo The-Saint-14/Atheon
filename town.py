@@ -50,7 +50,11 @@ def clamp(x, lo=0.0, hi=1.0):
     return max(lo, min(hi, x))
 
 
-def new_town(seed):
+SICKNESS_THEN = .79  # the one number fitted to records: deaths in 1827-45 only. See test_history.py
+
+
+def new_town(seed, world="alone"):
+    """world: "alone" (nothing arrives from outside) or "history" (what happened in England from 1826, on its dates)."""
     rng = random.Random(f"town-{seed}")
     groups = {}
     for g in GROUPS:
@@ -59,11 +63,15 @@ def new_town(seed):
                      "sway": rng.uniform(.6, 1.4),    # how many others follow them
                      "pride": rng.uniform(.2, 1.0),   # how much they resent being ordered about
                      "nerves": rng.uniform(.5, 1.5)}  # how easily the strange frightens them
-    return {"seed": seed, "year": 0, "people": 2000, "grain": .5, "land": 1950,
-            "skills": dict(START),
+    if world == "history":
+        import history
+        start, works = history.country(1826), {w: 0 for w, y in history.ARRIVES.items() if y <= 1826}
+    else: start, works = dict(START), {}
+    return {"seed": seed, "world": world, "year": 0, "people": 2000, "grain": .5, "land": 1950,
+            "skills": start,
             "groups": groups, "births": 0, "deaths": dict.fromkeys(CAUSES, 0), "moved": 0, "graves": 0,
             "events": [], "news": ["A voice was heard in the square. No one can say where it comes from."],
-            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": {}, "taught": {}}
+            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": works, "taught": {}}
 
 
 def step(old, said, read):
@@ -74,6 +82,10 @@ def step(old, said, read):
     t["year"] += 1
     rng = random.Random(f"year-{t['seed']}-{t['year']}")  # per year, so a paused run resumes identically
     s, n0 = t["skills"], t["people"]
+    past = None
+    if t.get("world") == "history":
+        import history as past
+    year, usual = 1826 + t["year"], past.country(1826 + t["year"]) if past else START
     speaking = bool(said["words"].strip())
     read = {"topics": [], "practical": 0, "demanding": 0, "threatening": 0, "warm": 0, "strange": 0, **(read if speaking else {})}
     topics = [x for x in read["topics"] if x in TOPICS][:2] if speaking else []
@@ -106,7 +118,8 @@ def step(old, said, read):
         else:
             t["news"].append("People talked about the voice's words, but nobody acted on them.")
     for x in s:
-        s[x] = clamp(s[x] - .012 * (s[x] - START[x]))  # old habits creep back
+        s[x] = clamp(s[x] - .012 * (s[x] - usual[x]))  # old habits creep back
+        if past: s[x] = max(s[x], usual[x])  # what is ordinary elsewhere reaches this town too
 
     # --- New ways of doing things ---
     idea = read.get("idea")
@@ -115,6 +128,11 @@ def step(old, said, read):
         gap = {k: v - help_ - s[k] for k, v in WORKS[idea][0].items()}
         if max(gap.values()) > 0: t["news"].append(f"Some tried the voice's idea of {idea}, but {LACK[max(gap, key=gap.get)]}.")
     for name, (needs, _, _) in WORKS.items():
+        if past and name not in t["works"] and past.ARRIVES[name] <= year:
+            t["works"][name] = t["year"]
+            t["news"].append(f"Something new has come to the town from outside: {name}.")
+    for name, (needs, _, _) in WORKS.items():
+        if past and name not in t["taught"]: continue  # before its real date, only a voice can bring it
         if name not in t["works"] and all(s[k] >= v - t["taught"].get(name, 0) for k, v in needs.items()):
             t["works"][name] = t["year"]
             t["news"].append(f"The town now has something new: {name}.")
@@ -129,10 +147,12 @@ def step(old, said, read):
 
     # --- Food ---
     weather = clamp(rng.gauss(1, .14), .55, 1.35)
+    if past and year in past.BAD_HARVESTS: weather = min(weather, .78)
     if weather < .8: t["events"].append("drought"); t["news"].append("The rains failed and the harvest was poor.")
     if weather > 1.18: t["events"].append("harvest"); t["news"].append("The harvest was the best in years.")
     fed = t["land"] * (.92 + 1.1 * s["food"] + .25 * s["craft"]) * effect(t, "yield") * weather / n0  # 1.0 = everyone eats this year
-    if rng.random() < .10:
+    if past: fed += past.between(past.IMPORTED, year)  # grain bought from abroad
+    if rng.random() < .10 and not past:
         taken = .25 * (1 - s["defence"]) * effect(t, "raid")
         fed -= taken
         t["events"].append("raid")
@@ -145,13 +165,22 @@ def step(old, said, read):
 
     # --- Births and deaths (per head, per year) ---
     crowding = clamp((n0 - 1500) / 4000)
-    t["births"] = round(n0 * .034 * (1 - .7 * hunger) * rng.uniform(.93, 1.07))
+    t["births"] = round(n0 * (past.between(past.BIRTHS, year) / 1000 if past else .034) * (1 - .7 * hunger) * rng.uniform(.93, 1.07))
     d = t["deaths"]
-    d["sickness"] = round(n0 * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "sickness") * rng.uniform(.9, 1.1))
+    then = SICKNESS_THEN * (1 - past.BABIES * (1 - past.between(past.BIRTHS, year) / past.between(past.BIRTHS, 1843))) if past else 1
+    d["sickness"] = round(n0 * then * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "sickness") * rng.uniform(.9, 1.1))
     d["age and childbirth"] = round(n0 * .0088 * (1 - .25 * s["medicine"]) * effect(t, "childbed") * rng.uniform(.9, 1.1))
     d["hunger"] = round(n0 * .22 * hunger ** 1.3)
     d["accident"] = round(n0 * .0012 * (1 + s["craft"]) * rng.uniform(.5, 1.5))
-    if rng.random() < .12 + .12 * crowding + .25 * hunger - .07 * s["cleanliness"]:
+    if past:
+        for cause, name, toll, guard in past.SHOCKS.get(year, ()):
+            if guard == "clean": toll *= (1 - .5 * s["cleanliness"] - .35 * s["medicine"]) / (1 - .5 * usual["cleanliness"] - .35 * usual["medicine"])
+            if guard == "vaccine" and t["taught"].get("vaccination"): toll *= .5  # a town that took to it early is better covered
+            d[cause] += round(n0 * toll / 1000)
+            t["events"].append("epidemic" if cause == "epidemic" else "war")
+            t["news"].append("Young men were sent away to a great war, and many did not come back." if name == "war" else f"{name[0].upper() + name[1:]} swept the town. The bell tolled for weeks.")
+            if cause == "epidemic": worry(t, "medicine", rng)
+    elif rng.random() < .12 + .12 * crowding + .25 * hunger - .07 * s["cleanliness"]:
         name = rng.choice(SICKNESSES)
         toll = rng.uniform(.015, .09) * (1 - .5 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "epidemic") * (1 + hunger)
         d["epidemic"] = round(n0 * toll)

@@ -37,7 +37,8 @@
   <h1>Project Atheon</h1>
   <label>Years <select id="years"><option>10</option><option selected>100</option></select></label>
   <label>Town <input type="number" id="seed" value="1" min="1" max="9999" title="The same number always gives the same town, weather and disasters"></label>
-  <label>Atheon is <select id="model" style="width:auto"><option value="claude-haiku-5-5">Haiku 5.5</option><option value="claude-sonnet-5-5">Sonnet 5.5</option></select></label>
+  <label>Atheon is <select id="model" style="width:auto"><option value="claude-haiku-5-5">Haiku 5.5</option><option value="claude-sonnet-5-5">Sonnet 5.5</option><option value="none">nobody (free)</option></select></label>
+  <label>World <select id="world" style="width:auto"><option value="alone">on its own</option><option value="history">real history from 1826</option></select></label>
   <label><input type="checkbox" id="dry"> Practice (scripted, uses none of your plan)</label>
   <button class="go" id="start">Start</button>
   <button id="toggle" disabled>Pause</button>
@@ -86,18 +87,19 @@ async function post(path, body = {}) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) alert((await r.json()).error);
 }
-$('start').onclick = () => post('/api/start', { years: +$('years').value, seed: +$('seed').value || 1, model: $('model').value, dry: $('dry').checked });
+$('start').onclick = () => post('/api/start', { years: +$('years').value, seed: +$('seed').value || 1, model: $('model').value, world: $('world').value, dry: $('dry').checked });
 $('toggle').onclick = () => post(S.status === 'paused' ? '/api/continue' : '/api/pause');
 $('time').oninput = e => { view = +e.target.value; live = view === rows.length; render() };
 $('live').onclick = () => { live = true; view = rows.length; render() };
 
 function controls() {
   const busy = ['running', 'pausing', 'waiting'].includes(S.status);
+  for (const [id, v] of [['model', S.model], ['world', S.world]]) { $(id).disabled = busy; if (busy && v) $(id).value = v }  // while a run is going, show what it is using
   $('start').disabled = busy; $('toggle').disabled = !(busy || S.status === 'paused') || S.status === 'pausing';
   $('toggle').textContent = S.status === 'paused' ? 'Continue' : 'Pause';
   const at = S.resume_at ? ' Back at ' + new Date(S.resume_at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '';
   $('status').textContent = { none: 'Ready. Press Start to wake Atheon.', ready: 'Ready.', running: `${S.dry ? 'Practice run' : 'Running'}: year ${S.done} of ${S.years}.`,
-    pausing: 'Pausing after this year…', paused: `Paused at year ${S.done} of ${S.years}. ${S.why}`, waiting: S.why + at, finished: `Finished after ${S.done} years. ${S.why}` }[S.status] + (S.model_name && !S.dry ? ` Atheon is ${S.model_name}.` : '');
+    pausing: 'Pausing after this year…', paused: `Paused at year ${S.done} of ${S.years}. ${S.why}`, waiting: S.why + at, finished: `Finished after ${S.done} years. ${S.why}` }[S.status] + (S.model_name && !S.dry ? (S.model === 'none' ? ' No Atheon in this town.' : ` Atheon is ${S.model_name}.`) + (S.world === 'history' ? ' Real history.' : '') : '');
   const w = S.windows, p = S.pause_at, pct = x => Math.round(x * 100) + '%';
   const used = rows.reduce((a, r) => a + r.tokens.in + r.tokens.out, 0);
   $('usage').textContent = w ? `Your Claude plan: ${pct(w.five_hour.utilization)} of the 5-hour limit (pauses at ${pct(p.five_hour)}), ${pct(w.seven_day.utilization)} of the weekly limit (pauses at ${pct(p.seven_day)}). This run has used ${used.toLocaleString()} tokens.` : 'This page uses your Claude plan only while a real run is going.';
@@ -119,7 +121,7 @@ function render() {
   $('worksTitle').textContent = `New things in the town: ${Object.keys(built).length} of ${Object.keys(all).length}`;
   $('worksNote').textContent = `By ${1826 + view} the real world had ${real} of them. Atheon is never told this.`;
   $('works').replaceChildren(...Object.entries(built).map(([k, y]) => { const d = el('div'); d.className = 'row'; d.style.gridTemplateColumns = '1fr auto'; d.append(el('span', `${k} (real world: ${all[k]})`), el('span', `year ${y}`)); return d }));
-  $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : 'Atheon stayed silent.') : 'A voice has been heard in the square.';
+  $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : S.model === 'none' ? `${1826 + view}. No voice in this town.` : 'Atheon stayed silent.') : S.model === 'none' ? '1826. No voice in this town.' : 'A voice has been heard in the square.';
   $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}${r.read.idea ? `${r.read.told === 'full' ? 'He explained' : 'He hinted at'}: ${r.read.idea}. ` : ''}${r.said.why ? `Kept to himself: ${r.said.why}` : ''}` : '';
   $('news').textContent = t.news.join(' ');
   $('map').setAttribute('aria-label', `Map of the town in year ${view}: ${t.people} people. ${t.news.join(' ')}`);
@@ -218,6 +220,7 @@ function draw(now) {
   if (speaking && !calm) for (let i = 0; i < 3; i++) { const p = (age / 2.4 + i / 3) % 1; c.strokeStyle = `rgba(217,154,28,${.7 * (1 - p)})`; c.lineWidth = 2; c.beginPath(); c.ellipse(SQ.x, SQ.y, 20 + p * 250, 15 + p * 180, 0, 0, 7); c.stroke() }
   // troubles
   if (ev.has('riot')) for (let i = 0; i < 8; i++) { const p = (T * .9 + i / 8) % 1, a = i * .8, x = SQ.x + 130 * (1 - p) * Math.cos(a), y = SQ.y + 95 * (1 - p) * Math.sin(a) - 46 * Math.sin(p * Math.PI); circle(x, y, 3, '#24302f') }
+  if (ev.has('war')) { c.fillStyle = `rgba(36,48,47,${.14 + .12 * shake})`; c.fillRect(0, 0, W, H) }
   if (ev.has('raid')) for (let i = 0; i < 12; i++) { const p = Math.min(1, age / 4), x = 560 + (i - 6) * 17, y = 60 + p * 62 + (i % 3) * 8; circle(x, y, 4, '#24302f'); circle(x + 5, y - 8, 4 + Math.sin(T * 12 + i), '#e2702a') }
   if (ev.has('epidemic')) { c.fillStyle = `rgba(74,84,78,${.12 + .12 * shake})`; c.fillRect(0, 0, W, H) }
   if (!t.people) label('The town is empty.', W / 2, 180, 34);

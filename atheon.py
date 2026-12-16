@@ -21,8 +21,9 @@ RUNS = ROOT / "runs"
 PORT = 8765
 PAUSE_AT = {"five_hour": .60, "seven_day": .70}  # leaves the rest of the plan for normal use
 MAX_YEARS = 200
+WORLDS = ("alone", "history")
 MAX_WORDS = 100
-MODELS = {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5"}  # who plays Atheon; the reader is always MODEL, so runs compare fairly
+MODELS = {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "none": "nobody"}  # who plays Atheon; the reader is always MODEL, so runs compare fairly
 
 ATHEON = """You are Atheon, a voice that has appeared in a small town. You have no body, no hands and no tools: you can only speak.
 Your goal: the people of this town should live, and live well, for as long as possible.
@@ -100,14 +101,14 @@ def practice(town):
 class Run:
     def __init__(self, folder, meta, records=()):
         self.folder, self.meta, self.records = folder, meta, list(records)
-        self.town = self.records[-1]["town"] if self.records else new_town(meta["seed"])
+        self.town = self.records[-1]["town"] if self.records else new_town(meta["seed"], meta.get("world", "alone"))
         self.wanted, self.thread = False, None
 
     @classmethod
-    def create(cls, years, seed, dry, model=MODEL):
+    def create(cls, years, seed, dry, model=MODEL, world="alone"):
         folder = RUNS / (datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{years}y" + ("-dry" if dry else ""))
         folder.mkdir(parents=True)
-        run = cls(folder, {"years": years, "seed": seed, "dry": dry, "model": model, "status": "ready", "why": "", "resume_at": None})
+        run = cls(folder, {"years": years, "seed": seed, "dry": dry, "model": model, "world": world, "status": "ready", "why": "", "resume_at": None})
         run.save()
         return run
 
@@ -147,7 +148,7 @@ class Run:
 
     def loop(self):
         try:
-            if not self.meta["dry"]: check_plan_login()
+            if self.uses_plan(): check_plan_login()
             while self.town["year"] < self.meta["years"] and self.town["people"] > 0:
                 if not self.wanted: return self.set("paused", "Paused by you.")
                 self.one_year()
@@ -159,11 +160,17 @@ class Run:
             self.set("paused", f"Something broke: {type(e).__name__}: {e}")
             raise
 
+    def uses_plan(self):
+        return not self.meta["dry"] and self.meta.get("model") != "none"
+
     def one_year(self):
         saw, tokens, limit = brief(self.records, self.town), {"in": 0, "out": 0}, None
         if self.meta["dry"]:
             time.sleep(1.2)
             said, read = practice(self.town)
+        elif not self.uses_plan():
+            time.sleep(.25)  # slow enough to watch
+            said, read = {"to": "everyone", "words": "", "why": "", "remember": ""}, {"topics": []}
         else:
             def call(system, user, model):
                 nonlocal limit
@@ -192,7 +199,7 @@ class Run:
 
     def guard(self):
         """Never spend past the pause points, and never past the plan itself."""
-        if self.meta["dry"]: return
+        if not self.uses_plan(): return
         info = self.records[-1]["limit"] or {}
         windows = info.get("unifiedWindows")
         if not windows: raise Stop("Claude stopped reporting your limits, so I paused to be safe.")
@@ -210,7 +217,7 @@ class Run:
     def view(self, since):
         rows = [{k: r[k] for k in ("year", "said", "read", "town", "tokens")} for r in self.records[since:]]
         limit = next((r["limit"] for r in reversed(self.records) if r["limit"]), None)
-        return {"id": self.folder.name, **self.meta, "first": new_town(self.meta["seed"]), "rows": rows, "done": len(self.records),
+        return {"id": self.folder.name, **self.meta, "first": new_town(self.meta["seed"], self.meta.get("world", "alone")), "rows": rows, "done": len(self.records),
                 "windows": (limit or {}).get("unifiedWindows"), "pause_at": PAUSE_AT,
                 "model_name": MODELS.get(self.meta.get("model", MODEL)), "works": {k: v[2] for k, v in WORKS.items()}}
 
@@ -254,8 +261,10 @@ class Page(BaseHTTPRequestHandler):
                     if not 1 <= years <= MAX_YEARS: raise ValueError(f"Years must be 1 to {MAX_YEARS}.")
                     model = body.get("model") or MODEL
                     if model not in MODELS: raise ValueError("Unknown model.")
+                    world = body.get("world") or "alone"
+                    if world not in WORLDS: raise ValueError("Unknown world.")
                     if current and current.alive(): return self.reply(409, {"error": "A run is already going. Pause it first."})
-                    current = Run.create(years, seed, bool(body.get("dry")), model)
+                    current = Run.create(years, seed, bool(body.get("dry")), model, world)
                     current.start()
                 elif self.path == "/api/pause" and current: current.pause()
                 elif self.path == "/api/continue" and current and current.meta["status"] != "finished": current.start()
