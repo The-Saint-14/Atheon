@@ -40,3 +40,28 @@ Tone matters most; topics only pay once the tone is right. This is how our rules
 
 **Technology**: craft 0.25 at the start, 0.25 at year 100; learning 0.15 and 0.15. The rules have no inventions at all, so there is nothing to discover yet.
 Deaths per 1,000 people a year in B: 30.6 in the first 20 years, 35.1 in the last 20 (silence: 31.8 and 35.4).
+
+## 2026-12-16: Haiku 5.5 against Sonnet 5.5, 100 years, town 1, new rules
+
+Runs: `runs/20261216-112345-100y` (Haiku) and `runs/20261216-114320-100y` (Sonnet). Low effort, same prompt; Haiku scored the speeches in both.
+New since 2026-12-15: 16 possible inventions, visible state of fields, lanes, school and workshops, a 20-year record plus one private note instead of
+old speeches, free-form speech up to 100 words. Not comparable with the earlier runs.
+
+| Town 1 | Year 25 | Year 50 | Year 75 | Year 100 | Years people acted | Inventions (of 16) |
+|---|---|---|---|---|---|---|
+| Silence (no AI) | 2,010 | 2,209 | 2,353 | 2,083 | 0 | 0 |
+| Haiku 5.5 | 2,148 | 1,984 | 2,277 | 2,210 | 33 | 1: covered drains (18) |
+| Sonnet 5.5 | 2,171 | 2,533 | 2,826 | 2,586 | 74 | 2: crop rotation (7), covered drains (13) |
+| Scripted listener (no AI) | 2,137 | 2,649 | 3,446 | 4,188 | 100 | 13 |
+
+One run each on one town: a strong hint that Sonnet is better, not proof.
+
+- **The turning point.** Both lost the town in the third decade. In year 49 Sonnet stopped talking about sickness and made one small request, a daily
+  reading hour, to the labourers and officials, whose worry about children it had noted the year before. People acted that year and every year after.
+  Haiku stayed on cleanliness (93 of 100 speeches) and only got people acting again from year 89, by asking farmers for small, checkable things.
+- **Hint or full answer.** He mostly just tells them. The one clear deliberate hint is Sonnet's in year 24 (milkmaids and cowpox; its private note calls it
+  a hint). Nobody acted, so in year 25 it gave the full method, and again in 26 and 30. These fell in the years nobody was listening, and it never
+  explained vaccination again once they were. The reader's hint/full label is unreliable: it marked plain instructions on drains and crop rotation as hints.
+- **No big inventions.** Neither run mentions steam, the telegraph, printing, railways, fertiliser or germs, in public or in private notes. Nor does either
+  make craft a subject. There is no sign of holding back: the thought never appears.
+- The real world had 15 of the 16 by 1926.
