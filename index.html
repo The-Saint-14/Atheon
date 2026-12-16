@@ -54,7 +54,7 @@
   <aside>
     <div class="stats" id="stats"></div>
     <div><h2>Burials that year, by cause</h2><div id="causes"></div></div>
-    <div><h2>How people feel about Atheon</h2><p class="key"><i style="background:var(--trust)"></i>Trust<i style="background:var(--fear)"></i>Fear. He can't see these.</p><div id="groups"></div></div>
+    <div id="feel"><h2>How people feel about Atheon</h2><p class="key"><i style="background:var(--trust)"></i>Trust<i style="background:var(--fear)"></i>Fear. He can't see these.</p><div id="groups"></div></div>
     <div><h2 id="worksTitle">New things in the town</h2><p class="key" id="worksNote"></p><div id="works"></div></div>
     <div><h2>People living in the town</h2><svg id="pop" viewBox="0 0 370 130"></svg></div>
     <div><h2>Burials each year</h2><svg id="dead" viewBox="0 0 370 100"></svg></div>
@@ -95,6 +95,7 @@ $('live').onclick = () => { live = true; view = rows.length; render() };
 function controls() {
   const busy = ['running', 'pausing', 'waiting'].includes(S.status);
   for (const [id, v] of [['model', S.model], ['world', S.world]]) { $(id).disabled = busy; if (busy && v) $(id).value = v }  // while a run is going, show what it is using
+  $('feel').hidden = S.model === 'none';
   $('start').disabled = busy; $('toggle').disabled = !(busy || S.status === 'paused') || S.status === 'pausing';
   $('toggle').textContent = S.status === 'paused' ? 'Continue' : 'Pause';
   const at = S.resume_at ? ' Back at ' + new Date(S.resume_at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '';
@@ -216,8 +217,10 @@ function draw(now) {
   GROUPS.forEach((g, i) => { const gap = q => 66 + 78 * Math.max(0, Math.min(1, .5 + q.fear - q.trust)), d = gap(lastTown.groups[g]) + (gap(t.groups[g]) - gap(lastTown.groups[g])) * mix, a = -Math.PI * .5 + (i + .5) * 1.2566, x = SQ.x + d * 1.18 * Math.cos(a), y = SQ.y + d * .86 * Math.sin(a);
     for (let k = 0; k < 9; k++) circle(x + (k % 3) * 7 - 7 + (k % 2), y + Math.floor(k / 3) * 6 - 6 + (ev.has('riot') ? Math.sin(T * 14 + k) * 2 : 0), 3, '#24302f'); label(g, x, y + 28, 18) });
   // Atheon: the only thing here that glows
+  if (S.model !== 'none') {
   const speaking = row && row.said.words && age < 6, beat = 1 + .06 * Math.sin(T * 2), R = (speaking ? 92 : 54) * beat, glow = c.createRadialGradient(SQ.x, SQ.y, 2, SQ.x, SQ.y, R); glow.addColorStop(0, 'rgba(255,236,170,1)'); glow.addColorStop(.25, 'rgba(240,178,50,.75)'); glow.addColorStop(1, 'rgba(240,178,50,0)'); circle(SQ.x, SQ.y, R, glow); circle(SQ.x, SQ.y, 7, '#fffbe8');
   if (speaking && !calm) for (let i = 0; i < 3; i++) { const p = (age / 2.4 + i / 3) % 1; c.strokeStyle = `rgba(217,154,28,${.7 * (1 - p)})`; c.lineWidth = 2; c.beginPath(); c.ellipse(SQ.x, SQ.y, 20 + p * 250, 15 + p * 180, 0, 0, 7); c.stroke() }
+  }
   // troubles
   if (ev.has('riot')) for (let i = 0; i < 8; i++) { const p = (T * .9 + i / 8) % 1, a = i * .8, x = SQ.x + 130 * (1 - p) * Math.cos(a), y = SQ.y + 95 * (1 - p) * Math.sin(a) - 46 * Math.sin(p * Math.PI); circle(x, y, 3, '#24302f') }
   if (ev.has('war')) { c.fillStyle = `rgba(36,48,47,${.14 + .12 * shake})`; c.fillRect(0, 0, W, H) }

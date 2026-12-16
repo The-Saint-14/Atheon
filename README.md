@@ -71,9 +71,10 @@ On a Pro plan, 100 years took about 19 minutes and used roughly 2% of the 5-hour
 |---|---|
 | [`town.py`](town.py) | The town: people, trust, harvests, sickness, inventions |
 | [`atheon.py`](atheon.py) | Runs the years, keeps Atheon's memory, serves the page |
+| [`history.py`](history.py), [`HISTORY.md`](HISTORY.md) | England's real inventions, epidemics and records from 1826, with sources and limits |
 | [`claude_call.py`](claude_call.py) | One call to Claude through your plan |
 | [`index.html`](index.html) | The live page |
-| [`test_town.py`](test_town.py), [`test_atheon.py`](test_atheon.py) | Checks that use no AI |
+| [`test_town.py`](test_town.py), [`test_atheon.py`](test_atheon.py), [`test_history.py`](test_history.py) | Checks that use no AI |
 | [`runs/`](runs) | Every year of every run: what Atheon saw, said and kept to itself |
 
 ## What's next
