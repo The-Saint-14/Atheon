@@ -37,6 +37,7 @@
   <h1>Project Atheon</h1>
   <label>Years <select id="years"><option>10</option><option selected>100</option></select></label>
   <label>Town <input type="number" id="seed" value="1" min="1" max="9999" title="The same number always gives the same town, weather and disasters"></label>
+  <label>Atheon is <select id="model" style="width:auto"><option value="claude-haiku-5-5">Haiku 5.5</option><option value="claude-sonnet-5-5">Sonnet 5.5</option></select></label>
   <label><input type="checkbox" id="dry"> Practice (scripted, uses none of your plan)</label>
   <button class="go" id="start">Start</button>
   <button id="toggle" disabled>Pause</button>
@@ -53,6 +54,7 @@
     <div class="stats" id="stats"></div>
     <div><h2>Burials that year, by cause</h2><div id="causes"></div></div>
     <div><h2>How people feel about Atheon</h2><p class="key"><i style="background:var(--trust)"></i>Trust<i style="background:var(--fear)"></i>Fear. He can't see these.</p><div id="groups"></div></div>
+    <div><h2 id="worksTitle">New things in the town</h2><p class="key" id="worksNote"></p><div id="works"></div></div>
     <div><h2>People living in the town</h2><svg id="pop" viewBox="0 0 370 130"></svg></div>
     <div><h2>Burials each year</h2><svg id="dead" viewBox="0 0 370 100"></svg></div>
     <div id="usage" class="key"></div>
@@ -84,7 +86,7 @@ async function post(path, body = {}) {
   const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) alert((await r.json()).error);
 }
-$('start').onclick = () => post('/api/start', { years: +$('years').value, seed: +$('seed').value || 1, dry: $('dry').checked });
+$('start').onclick = () => post('/api/start', { years: +$('years').value, seed: +$('seed').value || 1, model: $('model').value, dry: $('dry').checked });
 $('toggle').onclick = () => post(S.status === 'paused' ? '/api/continue' : '/api/pause');
 $('time').oninput = e => { view = +e.target.value; live = view === rows.length; render() };
 $('live').onclick = () => { live = true; view = rows.length; render() };
@@ -95,7 +97,7 @@ function controls() {
   $('toggle').textContent = S.status === 'paused' ? 'Continue' : 'Pause';
   const at = S.resume_at ? ' Back at ' + new Date(S.resume_at * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '';
   $('status').textContent = { none: 'Ready. Press Start to wake Atheon.', ready: 'Ready.', running: `${S.dry ? 'Practice run' : 'Running'}: year ${S.done} of ${S.years}`,
-    pausing: 'Pausing after this year…', paused: `Paused at year ${S.done} of ${S.years}. ${S.why}`, waiting: S.why + at, finished: `Finished after ${S.done} years. ${S.why}` }[S.status];
+    pausing: 'Pausing after this year…', paused: `Paused at year ${S.done} of ${S.years}. ${S.why}`, waiting: S.why + at, finished: `Finished after ${S.done} years. ${S.why}` }[S.status] + (S.model_name && !S.dry ? ` Atheon is ${S.model_name}.` : '');
   const w = S.windows, p = S.pause_at, pct = x => Math.round(x * 100) + '%';
   const used = rows.reduce((a, r) => a + r.tokens.in + r.tokens.out, 0);
   $('usage').textContent = w ? `Your Claude plan: ${pct(w.five_hour.utilization)} of the 5-hour limit (pauses at ${pct(p.five_hour)}), ${pct(w.seven_day.utilization)} of the weekly limit (pauses at ${pct(p.seven_day)}). This run has used ${used.toLocaleString()} tokens.` : 'This page uses your Claude plan only while a real run is going.';
@@ -113,6 +115,10 @@ function render() {
   const most = Math.max(40, ...Object.values(t.deaths));
   $('causes').replaceChildren(...Object.entries(t.deaths).map(([k, v]) => { const d = el('div'); d.className = 'row'; d.append(el('span', k), el('i', null, `width:${100 * v / most}%`), el('span', v)); return d }));
   $('groups').replaceChildren(...GROUPS.map(g => { const d = el('div'), b = el('div'), q = t.groups[g]; d.className = 'g'; b.append(el('i', null, `background:var(--trust);width:${q.trust * 100}%`), el('i', null, `background:var(--fear);width:${q.fear * 100}%`)); b.title = `Trust ${Math.round(q.trust * 100)}, fear ${Math.round(q.fear * 100)}`; d.append(el('span', g), b); return d }));
+  const built = t.works || {}, all = S.works || {}, real = Object.values(all).filter(d => d.startsWith('before') || +d <= 1826 + view).length;
+  $('worksTitle').textContent = `New things in the town: ${Object.keys(built).length} of ${Object.keys(all).length}`;
+  $('worksNote').textContent = `By ${1826 + view} the real world had ${real} of them. Atheon is never told this.`;
+  $('works').replaceChildren(...Object.entries(built).map(([k, y]) => { const d = el('div'); d.className = 'row'; d.style.gridTemplateColumns = '1fr auto'; d.append(el('span', `${k} (real world: ${all[k]})`), el('span', `year ${y}`)); return d }));
   $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : 'Atheon stayed silent.') : 'A voice has been heard in the square.';
   $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}His private reason: ${r.said.why}` : '';
   $('news').textContent = t.news.join(' ');

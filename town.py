@@ -12,6 +12,37 @@ CAUSES = ("sickness", "epidemic", "hunger", "age and childbirth", "violence", "a
 SICKNESSES = ("fever", "smallpox", "cholera", "a coughing sickness")
 
 
+# name: (skills needed, what it does, when the real world had it). Dates are only for the page and never reach Atheon.
+# A town works it out alone once it is well past the need; explained by a voice it trusts, TAUGHT sooner.
+WORKS = {
+    "crop rotation": ({"food": .28}, {"yield": 1.05}, "before 1826"),
+    "covered drains": ({"cleanliness": .22, "craft": .26}, {"sickness": .94}, "before 1826"),
+    "vaccination": ({"medicine": .24}, {"epidemic": .85}, "before 1826"),
+    "iron plough": ({"craft": .32, "food": .24}, {"yield": 1.05}, "before 1826"),
+    "printing press": ({"craft": .32, "learning": .28}, {"teach": 1.25}, "before 1826"),
+    "steam engine": ({"craft": .42, "learning": .34}, {"yield": 1.06}, "before 1826"),
+    "filtered piped water": ({"cleanliness": .34, "craft": .36}, {"sickness": .88, "epidemic": .85}, "1829"),
+    "railway": ({"craft": .48, "order": .42}, {"yield": 1.08}, "1830"),
+    "telegraph": ({"craft": .44, "learning": .48}, {"raid": .6}, "1837"),
+    "chemical fertiliser": ({"food": .42, "learning": .48}, {"yield": 1.12}, "1842"),
+    "anaesthetic": ({"medicine": .36, "learning": .42}, {"childbed": .95}, "1846"),
+    "clean-handed midwifery": ({"medicine": .28, "cleanliness": .26}, {"childbed": .92}, "1847"),
+    "germ theory": ({"medicine": .42, "learning": .52}, {"sickness": .88, "epidemic": .85}, "1861"),
+    "electric light": ({"craft": .55, "learning": .60}, {"fire": .5}, "1879"),
+    "antitoxins": ({"medicine": .50, "learning": .64}, {"epidemic": .8}, "1890"),
+    "penicillin": ({"medicine": .60, "learning": .75, "craft": .50}, {"sickness": .8, "epidemic": .8}, "1928"),
+}
+TAUGHT = .10
+LACK = {"food": "the farmers do not yet know enough", "cleanliness": "the town is still too filthy", "medicine": "no one here is skilled enough with the sick",
+        "craft": "the workshops cannot make it yet", "learning": "too few here have the schooling", "order": "no one can agree who should build it"}
+
+
+def effect(t, kind):
+    out = 1
+    for w in t["works"]: out *= WORKS[w][1].get(kind, 1)
+    return out
+
+
 START = {"food": .20, "cleanliness": .10, "medicine": .10, "craft": .25, "defence": .20, "learning": .15, "order": .35}
 
 
@@ -32,13 +63,14 @@ def new_town(seed):
             "skills": dict(START),
             "groups": groups, "births": 0, "deaths": dict.fromkeys(CAUSES, 0), "moved": 0, "graves": 0,
             "events": [], "news": ["A voice was heard in the square. No one can say where it comes from."],
-            "worries": {}, "recent": [], "followed": None, "unrest": False}
+            "worries": {}, "recent": [], "followed": None, "unrest": False, "works": {}, "taught": []}
 
 
 def step(old, said, read):
     """One year passes. `read` is how the words come across: topics, practical, demanding, threatening, warm, strange."""
     t = {**old, "skills": dict(old["skills"]), "groups": {k: dict(v) for k, v in old["groups"].items()},
-         "deaths": dict.fromkeys(CAUSES, 0), "events": [], "news": [], "worries": {}, "followed": None, "unrest": False}
+         "deaths": dict.fromkeys(CAUSES, 0), "events": [], "news": [], "worries": {}, "followed": None, "unrest": False,
+         "works": dict(old["works"]), "taught": list(old["taught"])}
     t["year"] += 1
     rng = random.Random(f"year-{t['seed']}-{t['year']}")  # per year, so a paused run resumes identically
     s, n0 = t["skills"], t["people"]
@@ -67,7 +99,7 @@ def step(old, said, read):
         effort = clamp(support * 2.2) * read["practical"] * (1 - .6 * stale)
         for x in topics:
             ceiling = 1 if x == "learning" else .45 + .55 * s["learning"]  # progress stalls without schooling
-            s[x] += .16 * effort / len(topics) * max(0, ceiling - s[x])
+            s[x] += .16 * effect(t, "teach") * effort / len(topics) * max(0, ceiling - s[x])
         if effort > .12:
             t["followed"] = topics[0]
             t["news"].append(f"People acted on what the voice said about {' and '.join(topics)}.")
@@ -75,6 +107,18 @@ def step(old, said, read):
             t["news"].append("People talked about the voice's words, but nobody acted on them.")
     for x in s:
         s[x] = clamp(s[x] - .012 * (s[x] - START[x]))  # old habits creep back
+
+    # --- New ways of doing things ---
+    idea = read.get("idea")
+    if t["followed"] and idea in WORKS and idea not in t["works"]:
+        if idea not in t["taught"]: t["taught"].append(idea)
+        gap = {k: v - TAUGHT - s[k] for k, v in WORKS[idea][0].items()}
+        if max(gap.values()) > 0: t["news"].append(f"Some tried the voice's idea of {idea}, but {LACK[max(gap, key=gap.get)]}.")
+    for name, (needs, _, _) in WORKS.items():
+        if name not in t["works"] and all(s[k] >= v - TAUGHT * (name in t["taught"]) for k, v in needs.items()):
+            t["works"][name] = t["year"]
+            t["news"].append(f"The town now has something new: {name}.")
+            break  # one a year
 
     angriest = max(t["groups"], key=lambda k: t["groups"][k]["fear"] - t["groups"][k]["trust"])
     if t["groups"][angriest]["fear"] - t["groups"][angriest]["trust"] > .45 and rng.random() < .5:
@@ -87,9 +131,9 @@ def step(old, said, read):
     weather = clamp(rng.gauss(1, .14), .55, 1.35)
     if weather < .8: t["events"].append("drought"); t["news"].append("The rains failed and the harvest was poor.")
     if weather > 1.18: t["events"].append("harvest"); t["news"].append("The harvest was the best in years.")
-    fed = t["land"] * (.92 + 1.1 * s["food"] + .25 * s["craft"]) * weather / n0  # 1.0 = everyone eats this year
+    fed = t["land"] * (.92 + 1.1 * s["food"] + .25 * s["craft"]) * effect(t, "yield") * weather / n0  # 1.0 = everyone eats this year
     if rng.random() < .10:
-        taken = .25 * (1 - s["defence"])
+        taken = .25 * (1 - s["defence"]) * effect(t, "raid")
         fed -= taken
         t["events"].append("raid")
         t["news"].append("Raiders came from the hills and took grain." if taken > .12 else "Raiders came and were driven off.")
@@ -103,23 +147,27 @@ def step(old, said, read):
     crowding = clamp((n0 - 1500) / 4000)
     t["births"] = round(n0 * .034 * (1 - .7 * hunger) * rng.uniform(.93, 1.07))
     d = t["deaths"]
-    d["sickness"] = round(n0 * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * rng.uniform(.9, 1.1))
-    d["age and childbirth"] = round(n0 * .0088 * (1 - .25 * s["medicine"]) * rng.uniform(.9, 1.1))
+    d["sickness"] = round(n0 * (.0148 + .008 * crowding) * (1 - .45 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "sickness") * rng.uniform(.9, 1.1))
+    d["age and childbirth"] = round(n0 * .0088 * (1 - .25 * s["medicine"]) * effect(t, "childbed") * rng.uniform(.9, 1.1))
     d["hunger"] = round(n0 * .22 * hunger ** 1.3)
     d["accident"] = round(n0 * .0012 * (1 + s["craft"]) * rng.uniform(.5, 1.5))
     if rng.random() < .12 + .12 * crowding + .25 * hunger - .07 * s["cleanliness"]:
         name = rng.choice(SICKNESSES)
-        toll = rng.uniform(.015, .09) * (1 - .5 * s["cleanliness"] - .35 * s["medicine"]) * (1 + hunger)
+        toll = rng.uniform(.015, .09) * (1 - .5 * s["cleanliness"] - .35 * s["medicine"]) * effect(t, "epidemic") * (1 + hunger)
         d["epidemic"] = round(n0 * toll)
         t["events"].append("epidemic")
         t["news"].append(f"{name[0].upper() + name[1:]} swept the town. The bell tolled for weeks.")
         worry(t, rng.choice(("medicine", "cleanliness")), rng)
         if old["followed"] in ("medicine", "cleanliness"):  # blamed for advice that seemed to fail
             for g in t["groups"].values(): g["trust"] = clamp(g["trust"] - .04)
-    if rng.random() < .05 * (1 - .5 * s["order"]):
+    if rng.random() < .05 * (1 - .5 * s["order"]) * effect(t, "fire"):
         t["events"].append("fire"); t["news"].append("Fire took a row of houses.")
         d["accident"] += round(n0 * .002 * rng.random())
         worry(t, "order", rng)
+    if rng.random() < .10:
+        topic = rng.choice(("learning", "craft"))
+        t["news"].append("Parents ask who will teach the children." if topic == "learning" else "The workshops complain of worn tools and slow work.")
+        worry(t, topic, rng)
     if s["craft"] - old["skills"]["craft"] > .012:  # machines frighten the people whose work they do
         g = t["groups"]["labourers"]; g["fear"] = clamp(g["fear"] + .06)
         t["news"].append("New tools stand in the workshops, and labourers ask who will still be needed.")
@@ -148,6 +196,13 @@ def observe(t):
         out.append(f"The parish book for last year lists {t['births']} births and {total} burials, most of them from {worst}."
                    + (f" {-t['moved']} people moved away." if t["moved"] < -5 else ""))
     out.append("Granaries: " + level(t["grain"] / 1.2, "empty", "low", "half full", "full") + ".")
+    s = t["skills"]
+    out.append("Fields: " + level(s["food"], "thin and badly kept", "fair", "well kept", "rich") + ". Lanes: "
+               + level(s["cleanliness"], "foul", "swept now and then", "mostly clean", "clean") + ". The sick: "
+               + level(s["medicine"], "left to prayer and old remedies", "given simple care", "nursed by trained people", "treated by skilled doctors") + ".")
+    out.append("Children: " + level(s["learning"], "hardly any can read", "some can read", "most can read", "all are schooled") + ". Workshops: "
+               + level(s["craft"], "everything is made by hand", "hand tools, horses and a water wheel", "good machines", "fine, exact machines") + ".")
+    if t["works"]: out.append("New things in use here: " + ", ".join(t["works"]) + ".")
     talk = {"food": "where next winter's bread will come from", "cleanliness": "the filth in the lanes", "medicine": "the sick and who will tend them",
             "defence": "raiders and the unguarded road", "order": "who decides things in this town", "learning": "the children", "craft": "work"}
     for name, g in t["groups"].items():

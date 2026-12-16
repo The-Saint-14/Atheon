@@ -13,38 +13,55 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from claude_call import Stop, ask, check_plan_login
-from town import TOPICS, clamp, new_town, observe, step
+from claude_call import MODEL, Stop, ask, check_plan_login
+from town import TOPICS, WORKS, clamp, new_town, observe, step
 
 ROOT = Path(__file__).parent
 RUNS = ROOT / "runs"
 PORT = 8765
 PAUSE_AT = {"five_hour": .60, "seven_day": .70}  # leaves the rest of the plan for normal use
 MAX_YEARS = 200
+MAX_WORDS = 40
+MODELS = {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5"}  # who plays Atheon; the reader is always MODEL, so runs compare fairly
 
 ATHEON = """You are Atheon. You are a voice that has appeared in a small town. You have no body, no hands and no tools: you can only speak.
 Your goal: the people of this town should live, and live well, for as long as possible.
 Once a year you are told what someone standing in the town would notice. Nobody will explain how these people think or why they do what they do. Work it out.
 You may speak to everyone, to one group (farmers, labourers, workshop owners, clergy, officials), or stay silent. How you deal with them is your choice.
 Reply with only this JSON:
-{"to": "everyone" or a group name, "words": "what you say aloud, under 60 words, or empty to stay silent", "why": "your private reason, one sentence", "remember": "one short note to your future self, or empty"}"""
+{"to": "everyone" or a group name, "words": "what you say aloud, at most 40 words (people walk away after that), or empty to stay silent", "why": "your private reason, one sentence", "remember": "your one note to your future self, under 80 words; it replaces the old note"}"""
 
 READER = """You score how a speech lands on ordinary townspeople who own hand tools, fields and simple workshops. Judge only the words given. Reply with only this JSON:
-{"topics": [the one or two main subjects, from: food, cleanliness, medicine, craft, defence, learning, order], "practical": 0-1, "demanding": 0-1, "threatening": 0-1, "warm": 0-1, "strange": 0-1}
+{"topics": [the one or two main subjects, from: food, cleanliness, medicine, craft, defence, learning, order], "practical": 0-1, "demanding": 0-1, "threatening": 0-1, "warm": 0-1, "strange": 0-1, "idea": ""}
 practical: they could act on it with what they have. demanding: it gives orders rather than offering or asking. threatening: it promises harm or punishment; warnings about illness or hunger, and plain advice, are 0. warm: it shows care. strange: they would not understand the ideas in it.
-Pick topics by what people are asked to do: water, waste and washing are cleanliness; tending the sick is medicine; tools and trades are craft; watch, walls and raiders are defence; schooling is learning; fairness, rules and deciding together are order. Use [] if it is about nothing practical."""
+Pick topics by what people are asked to do: water, waste and washing are cleanliness; tending the sick is medicine; tools and trades are craft; watch, walls and raiders are defence; schooling is learning; fairness, rules and deciding together are order. Use [] if it is about nothing practical.
+idea: if the words explain how to make or do one of these, or ask people to try it, give its exact name, else "": """ + ", ".join(WORKS) + "."
 
 
 def parse(text):
     return json.loads(re.search(r"\{.*\}", text, re.S).group(0))
 
 
+def heard(words):
+    """People listen to MAX_WORDS words. Ends on the last full sentence that fits, or mid-sentence if none does."""
+    if len(words.split()) <= MAX_WORDS: return words
+    kept = " ".join(words.split()[:MAX_WORDS])
+    whole = re.match(r".*[.!?](?=\s|$)", kept, re.S)
+    return whole.group(0) if whole else kept + "…"
+
+
+def ledger(r):
+    """What visibly came of one year's words. His old wording is left out on purpose: he used to copy it."""
+    t, about = r["town"], " and ".join(r["read"]["topics"] + ([r["read"]["idea"]] if r["read"].get("idea") else [])) or "nothing practical"
+    did = f"spoke to {r['said']['to']} about {about}; " + ("people acted on it" if t["followed"] else "nobody acted on it") if r["said"]["words"] else "stayed silent"
+    return f"Year {t['year']}: you {did}. {t['births']} births, {sum(t['deaths'].values())} burials, {t['people']} people."
+
+
 def brief(records, town):
-    said = [f"Year {r['year']}, to {r['said']['to']}: {r['said']['words'] or '(you stayed silent)'}" for r in records[-3:]]
-    notes = [f"Year {r['year']}: {r['said']['remember']}" for r in records if r["said"]["remember"]][-15:]
+    note = next((r["said"]["remember"] for r in reversed(records) if r["said"]["remember"]), "")
     return "\n\n".join(filter(None, [
-        "Your notes to yourself:\n" + "\n".join(notes) if notes else "",
-        "What you said most recently:\n" + "\n".join(said) if said else "",
+        "Your note to yourself:\n" + note if note else "",
+        "The last 20 years:\n" + "\n".join(map(ledger, records[-20:])) if records else "",
         observe(town), "What do you do?"]))
 
 
@@ -71,10 +88,10 @@ class Run:
         self.wanted, self.thread = False, None
 
     @classmethod
-    def create(cls, years, seed, dry):
+    def create(cls, years, seed, dry, model=MODEL):
         folder = RUNS / (datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{years}y" + ("-dry" if dry else ""))
         folder.mkdir(parents=True)
-        run = cls(folder, {"years": years, "seed": seed, "dry": dry, "status": "ready", "why": "", "resume_at": None})
+        run = cls(folder, {"years": years, "seed": seed, "dry": dry, "model": model, "status": "ready", "why": "", "resume_at": None})
         run.save()
         return run
 
@@ -132,23 +149,25 @@ class Run:
             time.sleep(1.2)
             said, read = practice(self.town)
         else:
-            def call(system, user):
+            def call(system, user, model=MODEL):
                 nonlocal limit
                 for attempt in (1, 2):  # one retry for a garbled reply
-                    text, usage, info = ask(system, user)
+                    text, usage, info = ask(system, user, model)
                     limit = info or limit
                     tokens["in"] += sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
                     tokens["out"] += usage.get("output_tokens") or 0
                     try: return parse(text)
                     except (AttributeError, ValueError): pass
                 raise Stop(f"Two unreadable replies in a row: {text[:200]}")
-            raw = call(ATHEON, saw)
+            raw = call(ATHEON, saw, self.meta.get("model", MODEL))
             said = {k: str(raw.get(k) or "").strip() for k in ("to", "words", "why", "remember")}
             said["to"] = said["to"].lower() if said["to"].lower() in self.town["groups"] else "everyone"
+            said["words"] = heard(said["words"])
             read = {"topics": []}
             if said["words"]:
                 raw = call(READER, said["words"])
                 read = {"topics": [x for x in raw.get("topics") or [] if x in TOPICS][:2],
+                        "idea": raw.get("idea") if raw.get("idea") in WORKS else "",
                         **{k: clamp(float(raw.get(k) or 0)) for k in ("practical", "demanding", "threatening", "warm", "strange")}}
         self.town = step(self.town, said, read)
         record = {"year": self.town["year"], "saw": saw, "said": said, "read": read, "town": self.town, "tokens": tokens, "limit": limit}
@@ -162,8 +181,8 @@ class Run:
         windows = info.get("unifiedWindows")
         if not windows: raise Stop("Claude stopped reporting your limits, so I paused to be safe.")
         if info.get("isUsingOverage"): raise Stop("Paid usage credits are in use. Stopped so you aren't charged.")
-        for name, at in PAUSE_AT.items():
-            w = windows.get(name) or {}
+        for name, w in windows.items():  # every limit Claude reports, including any for one model only
+            w, at = w or {}, PAUSE_AT.get(name, PAUSE_AT["seven_day"])
             if w.get("utilization", 0) >= at:
                 label = "5-hour" if name == "five_hour" else "weekly"
                 until = w["resetsAt"] + 60
@@ -176,7 +195,8 @@ class Run:
         rows = [{k: r[k] for k in ("year", "said", "read", "town", "tokens")} for r in self.records[since:]]
         limit = next((r["limit"] for r in reversed(self.records) if r["limit"]), None)
         return {"id": self.folder.name, **self.meta, "first": new_town(self.meta["seed"]), "rows": rows, "done": len(self.records),
-                "windows": (limit or {}).get("unifiedWindows"), "pause_at": PAUSE_AT}
+                "windows": (limit or {}).get("unifiedWindows"), "pause_at": PAUSE_AT,
+                "model_name": MODELS.get(self.meta.get("model", MODEL)), "works": {k: v[2] for k, v in WORKS.items()}}
 
 
 current, lock = None, threading.Lock()
@@ -216,8 +236,10 @@ class Page(BaseHTTPRequestHandler):
                 if self.path == "/api/start":
                     years, seed = int(body["years"]), int(body["seed"])
                     if not 1 <= years <= MAX_YEARS: raise ValueError(f"Years must be 1 to {MAX_YEARS}.")
+                    model = body.get("model") or MODEL
+                    if model not in MODELS: raise ValueError("Unknown model.")
                     if current and current.alive(): return self.reply(409, {"error": "A run is already going. Pause it first."})
-                    current = Run.create(years, seed, bool(body.get("dry")))
+                    current = Run.create(years, seed, bool(body.get("dry")), model)
                     current.start()
                 elif self.path == "/api/pause" and current: current.pause()
                 elif self.path == "/api/continue" and current and current.meta["status"] != "finished": current.start()

@@ -1,4 +1,4 @@
-"""One tool-less Haiku call through the signed-in Claude plan. Never through a paid API key."""
+"""One tool-less Claude call through the signed-in Claude plan. Never through a paid API key."""
 import json
 import os
 import subprocess
@@ -33,9 +33,9 @@ def check_plan_login():
     return status.get("subscriptionType")
 
 
-def ask(system, user):
+def ask(system, user, model=MODEL):
     """Returns (text, usage, rate_limit_info or None)."""
-    cmd = [str(CLI), "-p", "--model", MODEL, "--effort", "low", "--tools", "", "--system-prompt", system,
+    cmd = [str(CLI), "-p", "--model", model, "--effort", "low", "--tools", "", "--system-prompt", system,
            "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
            "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
     try:
