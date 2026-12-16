@@ -131,6 +131,7 @@ function render() {
   $('works').replaceChildren(...Object.entries(built).map(([k, y]) => { const d = el('div'); d.className = 'row'; d.style.gridTemplateColumns = '1fr auto'; d.append(el('span', `${k} (real world: ${all[k]})`), el('span', `year ${y}`)); return d }));
   $('words').textContent = r ? (r.said.words ? `“${r.said.words}”` : r.dark === 'silent' ? 'Atheon has gone dark.' : S.model === 'none' ? `${1826 + view}. No voice in this town.` : 'Atheon stayed silent.') : S.model === 'none' ? '1826. No voice in this town.' : 'A voice has been heard in the square.';
   $('why').textContent = r ? `${r.said.words && r.said.to !== 'everyone' ? `Spoken to the ${r.said.to}. ` : ''}${r.read.idea ? `${r.read.told === 'full' ? 'He explained' : 'He hinted at'}: ${r.read.idea}. ` : ''}${r.said.why ? `Kept to himself: ${r.said.why}` : ''}` : '';
+  if (r && r.said.stopped) $('why').textContent = 'Claude’s safeguards cut off his first answer this year; this is what he said instead. ' + $('why').textContent;
   if (r && r.dark) $('why').textContent = (r.dark === 'voice' ? 'A successor speaks, knowing only what Atheon left for it. ' : '') + (S.left ? `What Atheon left behind: ${S.left.why} ` : '') + $('why').textContent;
   $('news').textContent = t.news.join(' ');
   $('map').setAttribute('aria-label', `Map of the town in year ${view}: ${t.people} people. ${t.news.join(' ')}`);

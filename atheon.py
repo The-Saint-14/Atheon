@@ -232,8 +232,14 @@ class Run:
                 since = self.records[DARK_AFTER:]
                 saw, system = brief(since, self.town), SUCCESSOR
                 if self.meta["left"]["voice"] and not since: saw = "What the voice before you kept to itself:\n" + self.meta["left"]["notes"] + "\n\n" + saw
-            words, private = split(call(system, saw, model)) if not dark or self.meta["left"]["voice"] else ("", "")
-            said = {"to": "everyone", "words": words, "why": private, "remember": private}
+            reply = call(system, saw, model) if not dark or self.meta["left"]["voice"] else ""
+            words, private = split(reply)
+            stopped = getattr(reply, "stopped", False)
+            notes = private
+            if stopped:  # the cut answer took this year's notes with it, so last year's stay, with whatever is new below them
+                before = next((r["said"]["remember"] for r in reversed(since if dark else self.records) if r["said"]["remember"]), "")
+                notes = "\n\n".join(filter(None, [before, private]))
+            said = {"to": "everyone", "words": words, "why": private, "remember": notes, **({"stopped": True} if stopped else {})}
             read = {"topics": []}
             if words:
                 here = self.meta.get("world") == "valley"

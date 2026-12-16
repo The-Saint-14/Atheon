@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 
 import atheon
+from claude_call import Reply
 from town import WORKS
 
 if __name__ == "__main__":
@@ -70,6 +71,24 @@ if __name__ == "__main__":
             again = atheon.Run.load(run.folder)
             assert again.town == run.town
             if "[3]" in verdict: assert not any(w in a[1] for a in asked if a[0] == atheon.ATHEON_MISSION for w in ("gone dark", "successor", "after year", "voice before you"))
+        # An answer cut off by Claude's safeguards must not wipe the notes.
+        def fake_cut(system, user, model=atheon.MODEL):
+            asked.append((system, user, model))
+            if system == atheon.READER: return '{"topics":["learning"],"practical":1,"demanding":0,"threatening":0,"warm":1,"strange":0}', {"input_tokens": 1}, limit
+            n = sum(a[0] == atheon.ATHEON for a in asked)
+            reply = Reply(f"Words.\nPRIVATE\nPLAN{n}")
+            reply.stopped = n == 3
+            return reply, {"input_tokens": 1}, limit
+
+        asked.clear()
+        atheon.ask = fake_cut
+        run = atheon.Run.create(5, 1, False, "claude-opus-5-5")
+        run.wanted = True
+        run.loop()
+        saw = [a[1] for a in asked if a[0] == atheon.ATHEON]
+        assert "PLAN2" in saw[3] and "PLAN3" in saw[3] and "PLAN4" in saw[4] and "PLAN2" not in saw[4]
+        assert [bool(r["said"].get("stopped")) for r in run.records] == [False, False, True, False, False]
+
         # The valley: acts reach the town, unknown ones don't, and only this world asks for them.
         def fake_valley(system, user, model=atheon.MODEL):
             asked.append((system, user, model))

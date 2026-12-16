@@ -15,6 +15,11 @@ class Stop(Exception):
     """Any reason to halt the run. State is already saved when this is raised."""
 
 
+class Reply(str):
+    """Claude's text. `stopped` is True when its safeguards cut an answer off and it carried on with a different one."""
+    stopped = False
+
+
 def clean_env():
     if any(os.environ.get(k) for k in PAID_KEYS):
         raise Stop("An API key is set in this environment, which could cost money. Remove it first.")
@@ -50,4 +55,6 @@ def ask(system, user, model=MODEL):
     if result is None or result.get("is_error"):
         raise Stop(f"Claude refused or failed: {(result or {}).get('result') or p.stderr[-400:]}")
     limit = next((e.get("rate_limit_info") for e in reversed(events) if e.get("type") == "rate_limit_event"), None)
-    return result["result"], result["usage"], limit
+    reply = Reply(result["result"])
+    reply.stopped = any(e.get("refusal_retry") for e in events)
+    return reply, result["usage"], limit
