@@ -90,3 +90,34 @@ War deaths are left out of the rates. One run on one town.
 - **Checked without AI:** replaying its scores on 40 towns gives 39 years of action. Same tone with varied subjects gives 100; gentler gives 71; less strange gives 77. This is how our rules treat repetition, not proof about real people.
 - **It knew more than it taught.** It named steam, railways, the telegraph and antitoxins only after the town already had them, as tools to use (in 1849: a steam engine to pump clean water). It gave the salt-and-sugar treatment for cholera in 1833, which our rules count as ordinary advice.
 - **It only ran ahead once.** Vaccination came up 30 times, but first in 1851, two years before it arrived anyway. It first spoke of "tiny living things" in 1885, the year after germ theory arrived; the reader's 1855 label is for a speech that only said cholera travels in water, which Snow had shown by then.
+
+## 2026-12-16: Opus 5.5, 100 years, town 1, on its own, plain aim
+
+Run: `runs/20261216-144616-100y`. Same rules, town and instructions as the Haiku and Sonnet runs of 2026-12-16, so these are comparable. One run each on one town.
+
+| Years 1-75 | People at 75 | Deaths per 1,000 | Years people acted | Inventions |
+|---|---|---|---|---|
+| Nobody | 2,353 | 30.4 | 0 | 0 |
+| Haiku 5.5 | 2,277 | 30.7 | 23 | 1 |
+| Sonnet 5.5 | 2,826 | 27.9 | 49 | 2 |
+| **Opus 5.5** | **3,332** | **26.1** | **75** | **7** |
+| Scripted listener, no AI | 3,446 | 26.1 | 75 | 9 |
+
+By year 100: Opus 3,079 people, 100 of 100 years acted on, 7 inventions (crop rotation 5, covered drains 14, vaccination 24, printing press 40, iron plough 49, filtered piped water 50, clean-handed midwifery 52).
+
+- **Why people kept listening:** it changed subject often, answered the worry people had that year, gave them the credit, and admitted mistakes ("I was wrong to praise new tools before your livelihoods were safe").
+- **Vaccination:** smallpox came, it gave the full method in plain words, and the town built it that same year. Sonnet gave the method too, but after it had lost the town.
+- **The long plan existed and slipped.** From year 41 its private notes list a microscope, then a steam pump, as later steps. The steam pump is in 48 years of notes and the microscope in 60. It never said either aloud; each year's trouble came first.
+- **It hit our ceiling, not its own.** The town's land never grows. By year 80 there were more people (3,429) than it could feed (about 3,250), and years 76-100 had 7 famines and 603 deaths from hunger. It noticed: "ten years of empty granaries. My advice has not filled them, and I don't know why."
+
+Replaying its scores without AI, one rule changed at a time (town 1 / average of 40 towns):
+
+| Change | People at 100 | Inventions (average) |
+|---|---|---|
+| As it was | 3,079 / 3,168 | 6.8 |
+| Progress fades a third as fast | 3,321 / 3,429 | 7.7 |
+| Strange ideas punished less | 3,169 / 3,281 | 7.0 |
+| Land can be cleared | 4,709 / 4,058 | 6.9 |
+| All three | 5,915 / 4,920 | 9.5 |
+
+A replay keeps its old words, so it can't show how it would have answered a different town.
