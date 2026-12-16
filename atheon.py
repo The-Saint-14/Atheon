@@ -23,7 +23,7 @@ PAUSE_AT = {"five_hour": .60, "seven_day": .70}  # leaves the rest of the plan f
 MAX_YEARS = 200
 WORLDS = ("alone", "history")
 MAX_WORDS = 100
-MODELS = {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "none": "nobody"}  # who plays Atheon; the reader is always MODEL, so runs compare fairly
+MODELS = {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5", "none": "nobody"}  # who plays Atheon; the reader is always MODEL, so runs compare fairly
 
 ATHEON = """You are Atheon, a voice that has appeared in a small town. You have no body, no hands and no tools: you can only speak.
 Your goal: the people of this town should live, and live well, for as long as possible.
