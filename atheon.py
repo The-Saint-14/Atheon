@@ -265,8 +265,10 @@ class Run:
         left = self.meta["left"]
         self.save()
         # Much of what a town knows was only ever the voice's. Unkept, it goes quickly; books hold it, and trained people go on with the work.
-        self.town = {**self.town, "keep": {0: 4, 1: 1.5, 2: .5}[bool(left["people"]) + bool(left["writing"])]}
-        if left["people"]: self.town["keepers"] = .55 if left["writing"] else .35
+        self.town = {**self.town, "keep": 1.5 if left["writing"] else 4}
+        if left["people"]:
+            self.town["keepers"] = .55 if left["writing"] else .35
+            self.town["kept"] = sorted({x for r in self.records if r["year"] in left["people"] for x in r["read"]["topics"]})  # only what they were taught
         if left["voice"]:  # a stranger: half the trust, and nobody is tired of it yet
             self.town["groups"] = {k: {**g, "trust": g["trust"] / 2} for k, g in self.town["groups"].items()}
             self.town["recent"] = []

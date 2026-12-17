@@ -67,7 +67,7 @@ if __name__ == "__main__":
                 first, second = [a[1] for a in asked if a[0] == atheon.SUCCESSOR][:2]
                 assert "SECRET5" in first and "SECRET6" in first and "SECRET7" not in first and "The last 20 years" not in first
                 assert "HEIRNOTE" in second and "SECRET" not in second
-            assert run.town["keep"] == (.5 if "[3]" in verdict else 4) and run.town.get("keepers") == (.55 if "[3]" in verdict else None) and run.meta["left"]["writing"] == ([4] if "[3]" in verdict else [])
+            assert run.town["keep"] == (1.5 if "[3]" in verdict else 4) and run.town.get("keepers") == (.55 if "[3]" in verdict else None) and run.town.get("kept") == (["learning"] if "[3]" in verdict else None) and run.meta["left"]["writing"] == ([4] if "[3]" in verdict else [])
             again = atheon.Run.load(run.folder)
             assert again.town == run.town
             if "[3]" in verdict: assert not any(w in a[1] for a in asked if a[0] == atheon.ATHEON_MISSION for w in ("gone dark", "successor", "after year", "voice before you"))

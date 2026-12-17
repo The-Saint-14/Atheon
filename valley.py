@@ -100,7 +100,7 @@ def neighbours(t, weather, rng):
 
 def year_end(t, fed):
     """Wealth comes from spare harvests, craft and trade. Work in hand slackens, and guards go stale."""
-    v, s, keep = t["valley"], t["skills"], t.get("keep", 1)
+    v, s, keep = t["valley"], t["skills"], t.get("keep", 1) * (1 / 3 if "defence" in t.get("kept", ()) else 1)
     v["wealth"] = clamp(v["wealth"] + .10 * clamp(fed - 1, 0, .4) + .05 * (s["craft"] - .25) + .04 * (s["trade"] - .2) + .02 * v["peace"] - .05 * v["wealth"])
     v["work"] = {a: x for a, x in ((a, x * .7) for a, x in v["work"].items()) if x > .05}
     for k, fade in (("watch", .12), ("weapons", .10), ("walls", .025)): v[k] = clamp(v[k] - fade * keep * v[k])

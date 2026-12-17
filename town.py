@@ -76,7 +76,17 @@ def new_town(seed, world="alone"):
             "groups": groups, "births": 0, "deaths": dict.fromkeys(CAUSES, 0), "moved": 0, "graves": 0,
             "events": [], "news": ["A voice was heard in the square. No one can say where it comes from."],
             "worries": {}, "recent": [], "followed": None, "unrest": False, "works": works, "taught": {}, "parents": start["learning"],
-            **({"valley": valley.start()} if world == "valley" else {})}
+            # born: share who grew up with the voice. obeyed: how much of late the town did as it said. Valley runs before 2026-12-17 have neither.
+            **({"valley": valley.start(), "born": 0, "obeyed": 0} if world == "valley" else {})}
+
+
+GROWN = 35  # years for children who always knew the voice to become the town
+
+
+def unease(t, name, g):
+    """The fear a quiet year settles at. Never nothing: it is a voice with no body. Less for those born to it,
+    more among those whose place it takes when the town keeps doing as it says."""
+    return .10 * g["nerves"] * (1 - .5 * t["born"]) + (.12 * t["obeyed"] if name in ("clergy", "officials") else 0)
 
 
 def step(old, said, read):
@@ -98,6 +108,8 @@ def step(old, said, read):
     topics = [x for x in read["topics"] if x in TOPICS + (valley.EXTRA if v else ())][:2] if speaking else []
 
     # --- People react to the voice ---
+    wary = "born" in old  # towns that stay uneasy about the voice
+    if wary: t["born"] += ((1 if speaking else 0) - t["born"]) / GROWN
     stale = max((old["recent"].count(x) for x in topics), default=0) / 6  # heard it all before
     t["recent"] = (old["recent"] + topics)[-12:]
     for name, g in t["groups"].items():
@@ -105,17 +117,22 @@ def step(old, said, read):
         cares = any(x in g["cares"] for x in topics)
         ignored = old["worries"].get(name) and old["worries"][name] not in topics
         g["trust"] += heard * ((1 - g["trust"]) ** 1.5 * (.07 * read["practical"] * (1 - stale) + .03 * read["warm"] + .07 * cares)
-                               - .20 * read["threatening"] - (.02 if v else .06) * read["strange"]
+                               - .20 * read["threatening"] - (.03 if wary else .02 if v else .06) * read["strange"]
                                - .08 * g["pride"] * read["demanding"]) - .04 * bool(ignored) - .03 * (g["trust"] - .12)
-        g["fear"] += heard * (.30 * read["threatening"] + (.05 if v else .12) * g["nerves"] * read["strange"]
+        if wary:  # kindness and trust wear fear down towards a lasting unease, never through it
+            g["fear"] += heard * (.30 * read["threatening"] + .10 * g["nerves"] * (1 - .5 * t["born"]) * read["strange"])
+            g["fear"] -= (.10 + .05 * heard * read["warm"] + .03 * g["trust"]) * (g["fear"] - unease(t, name, g))
+        else: g["fear"] += heard * (.30 * read["threatening"] + (.05 if v else .12) * g["nerves"] * read["strange"]
                               - .05 * read["warm"]) - .06 * (g["fear"] - .15) - .03 * g["trust"]
         g["trust"], g["fear"] = clamp(g["trust"]), clamp(g["fear"])
 
     # --- Do they act on it? ---
     weight = sum(g["sway"] for g in t["groups"].values())
-    support = sum(g["sway"] * clamp(g["trust"] - .4 * g["fear"]) for g in t["groups"].values()) / weight
+    # People act in spite of an unease they are used to. Only fear beyond it holds them back.
+    support = sum(g["sway"] * clamp(g["trust"] - .4 * max(0, g["fear"] - (unease(t, k, g) if wary else 0))) for k, g in t["groups"].items()) / weight
     if topics:
         effort = clamp(support * 2.2) * read["practical"] * (1 - .6 * stale)
+        if wary: effort *= 1 - .15 * t["born"]  # to those born to it, it is only another voice with an opinion
         for x in topics:
             ceiling = 1 if x == "learning" else .45 + .55 * s["learning"]  # progress stalls without schooling
             paid = 1 + .25 * v["wealth"] if v and x in ("learning", "cleanliness", "medicine", "craft") else 1  # money pays teachers and masons
@@ -125,15 +142,17 @@ def step(old, said, read):
             t["news"].append(f"People acted on what the voice said about {' and '.join(topics)}.")
         else:
             t["news"].append("People talked about the voice's words, but nobody acted on them.")
-    if t.get("keepers") and not speaking:  # people he trained carry on, one subject a year, with less force than he had
-        mine = list(s)[t["year"] % len(s)]
+    if wary: t["obeyed"] += (bool(t["followed"]) - t["obeyed"]) / 10
+    mine = list(s)[t["year"] % len(s)]
+    keeping = t.get("keepers") and not speaking and mine in t.get("kept", s)
+    if keeping:  # people he trained carry on with what they were taught, one subject a year, with less force than he had
         s[mine] += .16 * effect(t, "teach") * t["keepers"] * max(0, (1 if mine == "learning" else .45 + .55 * s["learning"]) - s[mine])
         t["news"].append("Those who keep the voice's teaching went on with the work.")
     for x in s:
-        s[x] = clamp(s[x] - (.006 if v else .012) * t.get("keep", 1) * (s[x] - usual[x]))  # old habits creep back
+        s[x] = clamp(s[x] - (.006 if v else .012) * t.get("keep", 1) * (1 / 3 if x in t.get("kept", ()) else 1) * (s[x] - usual[x]))  # old habits creep back
         if past: s[x] = max(s[x], usual[x])  # what is ordinary elsewhere reaches this town too
 
-    if v and t.get("keepers") and not speaking: busy = valley.get_to_work(t, valley.KEEP_UP.get(mine, ()), t["keepers"], rng)
+    if v and keeping: busy = valley.get_to_work(t, valley.KEEP_UP.get(mine, ()), t["keepers"], rng)
     else: busy = valley.get_to_work(t, read.get("acts") or [] if t["followed"] else [], effort if topics else 0, rng) if v else 0
 
     # --- New ways of doing things ---
@@ -229,6 +248,10 @@ def step(old, said, read):
         g = t["groups"]["labourers"]; g["fear"] = clamp(g["fear"] + .06)
         t["news"].append("New tools stand in the workshops, and labourers ask who will still be needed.")
         t["worries"]["labourers"] = "order"
+    bad = [x for x in ("famine", "epidemic", "raid") if x in t["events"]]
+    if wary and bad and (t["followed"] or old["followed"]):  # bad luck soon after doing as the voice said
+        for g in t["groups"].values(): g["fear"] = clamp(g["fear"] + .05 * len(bad) * g["nerves"] * (1 - g["trust"]))
+        t["news"].append(f"Some {max(t['groups'], key=lambda k: t['groups'][k]['fear'] - t['groups'][k]['trust'])} whisper that the voice brought this on the town.")
     t["moved"] = round(n0 * clamp(.006 * (s["craft"] - .25) + .004 * (s["order"] - .35) - .10 * hunger - .01 * t["unrest"] + ((.01 * (v["wealth"] - .2) - .03 * valley.crowded(t)) if v else 0), -.06, .02))
     if v: valley.year_end(t, fed)
     t["people"] = max(0, n0 + t["births"] - sum(d.values()) + t["moved"])
