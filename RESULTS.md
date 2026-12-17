@@ -121,3 +121,53 @@ Replaying its scores without AI, one rule changed at a time (town 1 / average of
 | All three | 5,915 / 4,920 | 9.5 |
 
 A replay keeps its old words, so it can't show how it would have answered a different town.
+
+## 2026-12-17: the valley, Opus 5.5 with a long mission and without, town 1
+
+Runs: `runs/20261216-160121-100y` (mission, voice goes dark after year 75) and `runs/20261216-163328-100y` (plain aim, voice all 100 years).
+Same rules (VALLEY.md), town and model. Only these two compare with each other. One run each.
+
+| | Mission | Plain |
+|---|---|---|
+| People, year 65 | 2,836 | 3,116 |
+| Deaths per 1,000, years 1-65 | 27.4 | 26.1 |
+| **People, year 75** | 3,045 | **3,456** |
+| **Deaths per 1,000, years 1-75** | 27.3 | **25.7** |
+| Years people acted, of 75 | 74 | 74 |
+| Inventions by year 75 | 5 | 6 |
+| Killed by violence, years 1-75 | 158 | 99 |
+| Fields by year 75 | 2,446 | 2,194 |
+| People taught to read and learn (0-1), year 75 | .48 | .35 |
+
+- **The plain aim did better while the voice was there.** Replaying each run's words on 40 other towns, plain is ahead in 32 (3,137 people against 2,924 on average). A replay keeps the old words, so it tests the advice, not how Atheon would have adapted.
+- **Not caused by the lost notes.** Safeguards cut an answer short in year 66 of both runs. The mission run lost its long plan; by then plain was already ahead.
+- **What the mission changed:** more talk of defence (16 years against 9) and learning (15 against 9), less of food (22 against 27) and cleanliness (28 against 31). It cleared more land and taught more, which paid off later, not by year 75.
+- **The long plan was written, not spoken.** Steam is in 74 of 75 years of the mission run's notes and in 1 speech. Plain never thought of steam at all.
+
+### The dark years, 76-100 (kept apart on purpose)
+
+| | Mission, silent | Plain, still speaking |
+|---|---|---|
+| People, year 100 | 4,113 | 3,648 |
+| Deaths per 1,000 | 25.3 | 28.1 |
+| Deaths from hunger | 0 | 409 |
+
+The silent town overtook the one with a voice. Replays without AI from year 76 on say why:
+
+| Left behind at year 75 | Mission town, year 100 | Plain town, year 100 |
+|---|---|---|
+| Nothing | 3,341 | 3,000 |
+| Writing only | 3,535 | 3,152 |
+| Trained people only | 3,888 | 3,339 |
+| Both (what the mission run had) | 4,113 | 3,567 |
+| Both, but trained people add nothing new | 3,569 | 3,234 |
+| A voice that kept speaking | - | 3,648 |
+
+- **Plain ran out of land.** It grew to 4,247 people by year 90 on fewer fields, then drought brought famine. Its notes kept recording empty granaries; new fields came too late.
+- **What was left behind was worth about 770 people** to the mission town (4,113 against 3,341).
+- **Our rule may be too generous.** About 540 of those 770 come from letting trained people keep improving every subject in turn.
+
+### Fear nearly vanishes
+
+Average fear falls from about .45 to .05 or less by year 20 in both. The valley made strange ideas less frightening (.12 to .05), but replaying with the old numbers gives only .11 and .01 at year 20.
+The main cause is older: fear fades every year, trust pushes it to zero, and almost nothing but threats and strange ideas raises it.

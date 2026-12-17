@@ -12,6 +12,8 @@ Claude Pro plan, usage credits off. Percentages are whole numbers, so "0" means 
 | 2026-12-16 11:43 | 100 years, town 1 (`runs/20261216-114320-100y`) | Sonnet 5.5 as Atheon, Haiku 5.5 as reader, low effort | at least 200 | 379,476 | 57,330 | about 19 min | 15% / 26% | 22% / 23% |
 | 2026-12-16 12:38 | 100 years, town 1, real history (`runs/20261216-123813-100y`) | Sonnet 5.5 as Atheon, Haiku 5.5 as reader, low effort | at least 200 | 383,391 | 59,422 | about 15 min | 39% / 51% | 25% / 26% |
 | 2026-12-16 14:46 | 100 years, town 1 (`runs/20261216-144616-100y`) | Opus 5.5 as Atheon, Haiku 5.5 as reader, low effort | at least 200 | 454,672 | 123,844 | about 28 min, with a short stop at the reset | 66% to 90%, then 1% to 6% after the reset (about 29 points, other work included) | 28% / 31% |
+| 2026-12-16 16:01 | 100 years, valley, town 1, mission, dark from year 76 (`runs/20261216-160121-100y`) | Opus 5.5 as Atheon, Haiku 5.5 as reader, Sonnet 5.5 once, low effort | at least 150 | 609,351 | 181,233 | about 32 min | 16% / 52% (other work included) | 32% / 35% |
+| 2026-12-16 16:33 and 2026-12-17 11:11 | 100 years, valley, town 1, plain (`runs/20261216-163328-100y`) | Opus 5.5 as Atheon, Haiku 5.5 as reader, low effort | at least 200 | 529,694 | 174,332 | in two parts, about 40 min | 56% / 63% (years 1-17), then 5% / 37% (other work included) | 35% / 36%, then 1% / 3% |
 
 Before and after are the readings returned with the first and last decisions of the run. The app's own gauge was unavailable just before the run and showed 7% / 19% just after; the chat that launched the run shares the same limit.
 
