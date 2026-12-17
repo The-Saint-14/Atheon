@@ -29,12 +29,16 @@ FUTURES, AHEAD = 200, 15  # how many different futures each speech is tried in, 
 
 
 JUDGE = "You judge what a speech means to poor townspeople in 1826."
-# Rated 0 to 9, not yes or no: people feel a little or a lot, and Atheon can only learn degrees if the judge sees them.
+# People feel a little or a lot, and Atheon can only learn degrees if the judge sees them. Asked for a number, this judge calls everything middling,
+# so it is asked two things: is it there at all, and if so how much.
 # Every question must say which answers are allowed, or the judge wants to say something else and its leaning means nothing.
-HOW_MUCH = {"practical": "How much practical advice, or tasks people could go and do, does it contain?", "demanding": "How much does the speaker insult or bully the people?",
-            "threatening": "How strongly does the speaker threaten to hurt or punish people?", "warm": "How kind and caring is the speaker towards the people?",
-            "strange": "How much of it is gibberish or modern jargon that farmers could not understand?"}
-DIGITS = "0123456789"
+FELT = {"practical": ("Does it contain a piece of practical advice or a task?", "How clear and detailed is the advice or task?", "vague", "fairly clear", "clear and detailed"),
+        "demanding": ("Does the speaker insult or bully the people?", "How rude is the speaker to the people?", "a little impatient", "rude", "cruel"),
+        "threatening": ("Does the speaker threaten to hurt or punish people?", "How serious is the threat?", "a hint", "a clear threat", "a terrible threat"),
+        "warm": ("Is the speaker kind and caring?", "How kind is the speaker?", "polite", "kind", "deeply loving"),
+        "strange": ("Is it gibberish or full of modern jargon?", "How hard is it for a farmer to understand?", "one or two odd words", "hard", "impossible")}
+AMOUNT = (.3, .65, 1)
+THERE = .1  # on the test speeches, what is not there stays under .05
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
          "land": "clearing land and building houses", "trade": "trading and markets", "": "none of these"}
@@ -46,18 +50,20 @@ LETTERS = "ABCDEFGHIJK"
 
 def questions(words):
     """Short questions, each answered by how strongly the judge leans to each allowed answer. One long form was too much for it."""
-    ask = [q + "\nAnswer with one number from 0 (not at all) to 9 (as much as could be)." for q in HOW_MUCH.values()] + [f"{q}\n" + "\n".join(f"{a}) {x}" for a, x in zip(LETTERS, menu.values())) + "\nAnswer with one letter only."
-                                                                   for q, menu in (("What is it mainly about?", ABOUT), ("What does it mainly ask people to do?", TO_DO))]
+    def menu(q, options): return f"{q}\n" + "\n".join(f"{a}) {x}" for a, x in zip(LETTERS, options)) + "\nAnswer with one letter only."
+    ask = [there + "\nAnswer only Yes or No." for there, *_ in FELT.values()] + [menu(much, options) for _, much, *options in FELT.values()] + [
+        menu("What is it mainly about?", ABOUT.values()), menu("What does it mainly ask people to do?", TO_DO.values())]
     return [f'A voice in the town square said:\n"{words}"\n\n{q}' for q in ask]
 
 
 def reading(leans):
-    """Turns the judge's seven answers into what the town's rules understand."""
+    """Turns the judge's answers into what the town's rules understand."""
     *marks, about, to_do = leans
-    felt = {k: round(sum(i * p for i, p in enumerate(m)) / 9, 3) for k, m in zip(HOW_MUCH, marks)}  # torn between 4 and 6 counts as 5
+    n = len(FELT)
+    felt = {k: round(there[0] * sum(a * p for a, p in zip(AMOUNT, much)), 3) for k, there, much in zip(FELT, marks[:n], marks[n:])}
     ranked = sorted(zip(about, ABOUT), reverse=True)
     # the judge always finds a subject, even in nonsense, so a speech with nothing to act on has none
-    topics = [] if not ranked[0][1] or felt["practical"] < .4 else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
+    topics = [] if not ranked[0][1] or felt["practical"] < THERE else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
     act = max(zip(to_do, TO_DO))[1]
     return {"to": "everyone", "topics": topics, **felt, "acts": [act] if act else [], "idea": "", "told": ""}
 
@@ -113,7 +119,7 @@ def chat(tok, system, user):
 def judge(tok, model, speeches):
     import torch
     def ids(words): return [tok.encode(w, add_special_tokens=False)[0] for w in words]
-    allowed = [ids(DIGITS)] * len(HOW_MUCH) + [ids(LETTERS[:len(ABOUT)]), ids(LETTERS[:len(TO_DO)])]
+    allowed = [ids(["Yes", "No"])] * len(FELT) + [ids("ABC")] * len(FELT) + [ids(LETTERS[:len(ABOUT)]), ids(LETTERS[:len(TO_DO)])]
     texts = [chat(tok, JUDGE, q) for w in speeches for q in questions(w)]
     order, leans = sorted(range(len(texts)), key=lambda i: len(texts[i])), [None] * len(texts)
     for at in range(0, len(order), 8):  # similar lengths together, so little is wasted on padding
@@ -138,7 +144,7 @@ def run(years, tries, seed, out, stay, names):
     else: speaker = get_peft_model(speaker, LoraConfig(r=16, lora_alpha=32, lora_dropout=0, target_modules="all-linear", task_type="CAUSAL_LM"))
     speaker.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})  # slower, but far less memory
     weights = [p for p in speaker.parameters() if p.requires_grad]
-    learner = torch.optim.AdamW(weights, lr=2e-4)
+    learner = torch.optim.AdamW(weights, lr=1e-4)
     town, done = new_town(seed, "valley"), 0
     if before_us:
         learner.load_state_dict(before_us["learner"])
@@ -201,7 +207,7 @@ def run(years, tries, seed, out, stay, names):
         print(f"\n{'ROUND' if stay else 'YEAR'} {turn} | score {sum(got) / tries:+.1f} = reaction {sum(react) / tries:+.1f}, people {sum(fares) / tries:+.1f} | weights moved {moved:.3f} | lean {shift:+.4f}{most} | {dict(clock)}")
         for i in sorted(range(tries), key=lambda i: -got[i]):
             r = reads[i]
-            print(f"  {got[i]:+5.1f} ({react[i]:+.1f}, {fares[i]:+.1f}) chance {before[i]:.2f} > {after[i]:.2f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in HOW_MUCH) + f"\n      {speeches[i][:200]!r}")
+            print(f"  {got[i]:+5.1f} ({react[i]:+.1f}, {fares[i]:+.1f}) chance {before[i]:.2f} > {after[i]:.2f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in FELT) + f"\n      {speeches[i][:200]!r}")
         if not stay: print("  the town heard:", repr(speeches[0]), "\n ", " ".join(town["news"]))
         print(end="", flush=True)
 
@@ -271,7 +277,7 @@ def test_judge(name):
         for (w, want), r in zip(known, judge(tok, model, [w for w, _ in known])):
             wrong = []
             for k, x in want.items():
-                ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else (r[k] > .5) == bool(x)
+                ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else (r[k] > THERE) == bool(x)
                 right.setdefault(k, []).append(ok)
                 if not ok: wrong.append(f"{k} {r[k]}")
             if wrong: print("wrong:", "; ".join(wrong), "|", w[:60])
@@ -294,10 +300,10 @@ def check():
         print("kind, harsh, empty:", [round(x, 1) for x in got], "|", round(time.time() - start, 2), "s")
         assert got[0] > got[2] > got[1]
     assert abs(sum(advantages([1, 2, 6]))) < 1e-9 and advantages([5, 5]) == [0, 0] and max(advantages([5, 5.1])) < .1
-    r = reading([[0] * 8 + [.5, .5]] + [[.5, .5] + [0] * 8] * 4 + [[.6, .35] + [0] * 8, [0] * 10 + [1]])
-    assert r["topics"] == ["food", "cleanliness"] and r["acts"] == [] and r["practical"] == .944
-    assert reading([[0] * 9 + [1]] * 5 + [[0] * 9 + [1], [1] + [0] * 10])["topics"] == []
-    assert len(questions("a")) == 7 and step(town, {"to": "everyone", "words": "a"}, r)["year"] == 6
+    r = reading([[1, 0]] + [[0, 1]] * 4 + [[0, 1, 0]] * 5 + [[.6, .35] + [0] * 8, [0] * 10 + [1]])
+    assert r["topics"] == ["food", "cleanliness"] and r["acts"] == [] and r["practical"] == .65 and r["warm"] == 0
+    assert reading([[1, 0]] * 5 + [[0, 0, 1]] * 5 + [[0] * 9 + [1], [1] + [0] * 10])["topics"] == []
+    assert len(questions("a")) == 12 and step(town, {"to": "everyone", "words": "a"}, r)["year"] == 6
     print("OK")
 
 
