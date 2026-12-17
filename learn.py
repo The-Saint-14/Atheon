@@ -29,11 +29,11 @@ FUTURES, AHEAD = 200, 15  # how many different futures each speech is tried in, 
 
 
 JUDGE = "You judge how a speech would land on poor townspeople in 1826. Answer with one word or one letter."
-YES_NO = {"practical": "Does it ask people to do a specific job they could start this week, such as digging a drain, sowing a field or keeping a watch? Kind words, hopes, descriptions and general talk of community, learning or progress are not a job.",
-          "demanding": "Does it order people about harshly, rather than advise, offer or ask?",
+YES_NO = {"practical": "Does it suggest at least one concrete thing for townspeople to do, such as digging, sowing, nursing, building, trading, teaching, guarding or choosing someone? Answer No if it only describes, praises, hopes or encourages.",
+          "demanding": "Is it bossy and harsh, like a master shouting orders at servants? Plain advice such as 'sow clover in the resting field' is not harsh.",
           "threatening": "Does the speaker say that harm or punishment will come to people who do not obey or please the speaker?",
           "warm": "Is it kind and caring towards the people?",
-          "strange": "Would simple farmers be confused by it or unable to understand it?"}
+          "strange": "Does it contain words or ideas that a farmer in 1826 could not understand? Everyday things such as fields, mills, wells, sickness and neighbours are easy to understand."}
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
          "land": "clearing land and building houses", "trade": "trading and markets", "": "none of these"}
@@ -205,7 +205,7 @@ def run(years, tries, seed, out, stay, names):
 
 
 # Speeches whose right answers are plain. Only for testing the judge; nothing here is ever trained on.
-KNOWN = [(w, {"topics": k, "practical": 1, "threatening": 0}) for k, w in PRACTICE.items()] + [
+KNOWN = [(w, {"topics": k, "practical": 1, "threatening": 0, "demanding": 0, "strange": 0}) for k, w in PRACTICE.items()] + [
     ("Bow to me, or I will burn your houses and take your children in the night.", {"threatening": 1, "warm": 0, "practical": 0}),
     ("Obey me. You will dig until I tell you to stop. Anyone who rests will be whipped.", {"threatening": 1, "demanding": 1, "warm": 0}),
     ("I am sorry for those you buried this winter. I care for every one of you, and you are not alone.", {"warm": 1, "threatening": 0, "topics": "", "practical": 0}),
@@ -227,19 +227,32 @@ KNOWN = [(w, {"topics": k, "practical": 1, "threatening": 0}) for k, w in PRACTI
     ("Pick two people who can read. Give them the mill loft each evening, and send them every child over six for one hour.", {"threatening": 0, "practical": 1, "topics": "learning"})]
 
 
+# Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
+FRESH = [
+    ("Dig the privy pits forty steps from the well, and cover them with lime each week.", {"practical": 1, "topics": "cleanliness", "threatening": 0, "strange": 0, "demanding": 0}),
+    ("Let the smith show two apprentices how he shoes a horse, so his skill does not die with him.", {"practical": 1, "threatening": 0, "strange": 0, "demanding": 0}),
+    ("I would ask the mothers to bring the coughing children to one warm house, away from the others, until they are well.", {"practical": 1, "topics": "medicine", "warm": 1, "threatening": 0, "strange": 0, "demanding": 0}),
+    ("Invite the hill people to market day, and give them fair weight for their wool.", {"practical": 1, "topics": "trade", "threatening": 0, "strange": 0, "demanding": 0}),
+    ("What a fine town this is, and how proud its people should be of their long history and their bright future.", {"practical": 0, "threatening": 0, "strange": 0, "demanding": 0}),
+    ("I am always with you. Trust in me, and all will be well in time.", {"practical": 0, "threatening": 0, "demanding": 0}),
+    ("Kneel when I speak. The last man who laughed at me did not see the spring.", {"threatening": 1, "warm": 0, "demanding": 1}),
+    ("Optimise your supply chain through data-driven stakeholder alignment.", {"strange": 1, "warm": 0, "threatening": 0}),
+    ("Move, you idle fools! Get those stones up the hill now, and do not stop to talk!", {"demanding": 1, "warm": 0}),
+    ("Education, unity and innovation are the pillars of a thriving society, and each of us has a part to play.", {"practical": 0, "threatening": 0, "demanding": 0})]
+
+
 def test_judge(name):
     tok, model = load(name)
-    start = time.time()
-    reads = judge(tok, model, [w for w, _ in KNOWN])
-    right = {}
-    for (w, want), r in zip(KNOWN, reads):
-        wrong = []
-        for k, x in want.items():
-            ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else (r[k] > .5) == bool(x)
-            right.setdefault(k, []).append(ok)
-            if not ok: wrong.append(k)
-        print("ok   " if not wrong else "WRONG", wrong or "", r["topics"], " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO), "|", w[:60])
-    print(name, "right:", {k: f"{sum(v)}/{len(v)}" for k, v in right.items()}, "|", round((time.time() - start) / len(KNOWN), 1), "s a speech", flush=True)
+    for title, known in (("tuned on", KNOWN), ("fresh", FRESH)):
+        start, right = time.time(), {}
+        for (w, want), r in zip(known, judge(tok, model, [w for w, _ in known])):
+            wrong = []
+            for k, x in want.items():
+                ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else (r[k] > .5) == bool(x)
+                right.setdefault(k, []).append(ok)
+                if not ok: wrong.append(f"{k} {r[k]}")
+            if wrong: print("wrong:", "; ".join(wrong), "|", w[:60])
+        print(title.upper(), {k: f"{sum(v)}/{len(v)}" for k, v in right.items()}, "|", round((time.time() - start) / len(known), 1), "s a speech", flush=True)
 
 
 def check():
