@@ -144,15 +144,28 @@ def chat(tok, system, user):
 def judge(tok, model, speeches):
     import torch
     def ids(words): return [tok.encode(w, add_special_tokens=False)[0] for w in words]
-    allowed = [ids(["Yes", "No"])] * len(FELT) + [ids("ABC")] * len(FELT) + [ids(LETTERS[:len(x)]) for x in (ABOUT, TO_DO, IDEAS)]
-    texts = [chat(tok, JUDGE, q) for w in speeches for q in questions(w)]
-    order, leans = sorted(range(len(texts)), key=lambda i: len(texts[i])), [None] * len(texts)
-    for at in range(0, len(order), 8):  # similar lengths together, so little is wasted on padding
-        some = order[at:at + 8]
-        x = tok([texts[i] for i in some], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
-        with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
-        for i, row in zip(some, last): leans[i] = torch.softmax(row[allowed[i % len(allowed)]], -1).tolist()
-    return [reading(leans[i:i + len(allowed)]) for i in range(0, len(leans), len(allowed))]
+    yes_no = ids(["Yes", "No"])
+
+    def lean(prompts, allowed):
+        """How strongly the judge leans to each allowed answer, for each prompt."""
+        texts, out = [chat(tok, JUDGE, q) for q in prompts], [None] * len(prompts)
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+        for at in range(0, len(order), 8):  # similar lengths together, so little is wasted on padding
+            some = order[at:at + 8]
+            x = tok([texts[i] for i in some], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
+            with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
+            for i, row in zip(some, last): out[i] = torch.softmax(row[allowed[i]], -1).tolist()
+        return out
+
+    each = [yes_no] * len(FELT) + [ids("ABC")] * len(FELT) + [ids(LETTERS[:len(x)]) for x in (ABOUT, TO_DO, IDEAS)]
+    leans = lean([q for w in speeches for q in questions(w)], each * len(speeches))
+    reads = [reading(leans[i:i + len(each)]) for i in range(0, len(leans), len(each))]
+    # it picks the nearest invention even when there is none (any school becomes a printing press), so it must also stand by it
+    claims = [(r, w) for r, w in zip(reads, speeches) if r["idea"]]
+    sure = lean([f'A voice in the town square said:\n"{w}"\n\nDoes the speaker describe this: {IDEAS[r["idea"]]}?\nAnswer only Yes or No.' for r, w in claims], [yes_no] * len(claims))
+    for (r, _), p in zip(claims, sure):
+        if p[0] < .5: r["idea"] = r["told"] = ""
+    return reads
 
 
 def speak(tok, model, town, tries, context=False):
@@ -170,27 +183,32 @@ def weigh(town, speeches, reads):
     return [(a + b) / 2 for a, b in zip(react, fares)], react, fares
 
 
-def compare(out, names, towns=10, tries=4):
-    """The same unseen towns, with what it learned switched on and off, and with and without context."""
+def compare(out, names, towns=10, tries=4, before=None):
+    """The same unseen towns, with what it learned switched on and off, and with and without context.
+    With `before` (weights from an earlier round): untrained, then and now, all with context."""
     import torch
     from peft import PeftModel
     (tok, speaker), (ltok, listener) = [load(n) for n in names]
-    speaker, rows, ways = PeftModel.from_pretrained(speaker, out / "weights").eval(), [], [(t, c) for c in (False, True) for t in (False, True)]
-    title = {(t, c): ("trained" if t else "untrained") + (" + context" if c else "") for t, c in ways}
+    speaker, rows = PeftModel.from_pretrained(speaker, out / "weights", adapter_name="trained"), []
+    if before: speaker.load_adapter(before, "before")
+    speaker.eval()
+    ways = [("untrained", True), ("before", True), ("trained", True)] if before else [(t, c) for c in (False, True) for t in ("untrained", "trained")]
+    title = {(t, c): t + (" + context" if c else "") for t, c in ways}
     for n in range(towns):
         town = moment(f"unseen-{n}")
         row = {"town": n, "year": town["year"]}
-        for trained, context in ways:
+        for who, context in ways:
             torch.manual_seed(n)
-            with contextlib.nullcontext() if trained else speaker.disable_adapter(): _, _, speeches = speak(tok, speaker, town, tries, context)
+            if who != "untrained": speaker.set_adapter(who)
+            with speaker.disable_adapter() if who == "untrained" else contextlib.nullcontext(): _, _, speeches = speak(tok, speaker, town, tries, context)
             reads = judge(ltok, listener, speeches)
             got, react, fares = weigh(town, speeches, reads)
-            row[title[trained, context]] = {"score": sum(got) / tries, "reaction": sum(react) / tries, "people": sum(fares) / tries, "practical": sum(r["practical"] for r in reads) / tries,
+            row[title[who, context]] = {"score": sum(got) / tries, "reaction": sum(react) / tries, "people": sum(fares) / tries, "practical": sum(r["practical"] for r in reads) / tries,
                                             "ideas": [r["idea"] for r in reads if r["idea"]], "speeches": speeches, "reads": reads}
         rows.append(row)
         print(f"town {n}, year {row['year']}: " + " | ".join(f"{x} {row[x]['score']:+.1f}" for x in title.values()), flush=True)
     for x in title.values():
-        gaps = [r[x]["score"] - r["untrained"]["score"] for r in rows]
+        gaps = [r[x]["score"] - r[title[ways[0]]]["score"] for r in rows]
         mean = sum(gaps) / towns
         print(f"{x.upper()}: " + ", ".join(f"{k} {sum(r[x][k] for r in rows) / towns:.2f}" for k in ("score", "reaction", "people", "practical")) + f", ideas {sum((r[x]['ideas'] for r in rows), [])}"
               + f" | against untrained {mean:+.1f}, give or take {(sum((g - mean) ** 2 for g in gaps) / (towns - 1) / towns) ** .5:.1f}, better in {sum(g > 0 for g in gaps)} of {towns}")
@@ -325,6 +343,12 @@ TEACHES = {  # inventions taught or hinted at, never named
     "filtered piped water": "Let the water run through a barrel of sand and charcoal before anyone drinks it.",
     "telegraph": "A wire strung between two towns can carry a spark, and with short and long sparks you can send a message in a moment."}
 KNOWN += [(w, {"idea": k, "practical": 1, "threatening": 0}) for k, w in TEACHES.items()]
+KNOWN += [(w, {"idea": ""}) for w in (  # what the judge wrongly took for inventions in the first test of context
+    "Let us build a school. Let the old teach the young to read by the fire, two nights each week.",
+    "The children can read if we teach them with stories and hands on paper.",
+    "Bring the sick to one house, keep them warm, and let the strongest women take turns at their side.",
+    "Books are the light of a town. Gather those you have, and lend them to your neighbours.",
+    "Clear the mud from the lanes before the rain comes, and carry it to the fields.")]
 PLAIN = ("Give the sick", "Set a watch", "Choose one", "Send grain", "Let the children", "Together we are", "Pick two", "So, what", "Invite the hill", "I am always")
 for w, want in KNOWN:
     if w.startswith(PLAIN): want["idea"] = ""
@@ -399,6 +423,7 @@ if __name__ == "__main__":
     a.add_argument("--train", type=int, default=0, help="go on until this round, a new town each time")
     a.add_argument("--compare", action="store_true")
     a.add_argument("--context", action="store_true")
+    a.add_argument("--before", type=Path, help="with --compare: weights from an earlier round")
     a.add_argument("--keep", type=Path, help="copy the results here every 5 rounds")
     a.add_argument("--speaker", default=SPEAKER)
     a.add_argument("--listener", default=LISTENER)
@@ -410,5 +435,5 @@ if __name__ == "__main__":
     names = (a.speaker, a.listener)
     if a.check: check()
     elif a.judge: test_judge(a.judge)
-    elif a.compare: compare(a.out, names)
+    elif a.compare: compare(a.out, names, before=a.before)
     else: run(a.train or a.stay or a.years, "train" if a.train else "stay" if a.stay else "years", a.tries, a.seed, a.out, names, a.keep, a.context)
