@@ -2,8 +2,11 @@
 
     python learn.py --check          the scoring alone, no model needed
     python learn.py --judge          does the judge understand speeches whose answers we know? (needs torch, transformers)
-    python learn.py --stay 3         three rounds on the town's first year, scored by how people react (also needs peft)
-    python learn.py --years 2        two years, scored by how the town fares
+    python learn.py --stay 3         three rounds on the town's first year (also needs peft)
+    python learn.py --years 2        two years
+
+On a GPU both models are shrunk to 4-bit (needs bitsandbytes). A run that was cut off goes on from its last round if started again
+with the same --out. Each speech's score is half how people react to it and half how the town fares over the years after.
 
 Each round the model writes several speeches for the same moment. The judge, a second small model, turns each into what
 the town's rules understand. Each is tried on copies of the town and scored against a copy that heard nothing. The weights
@@ -18,16 +21,17 @@ from pathlib import Path
 from atheon import GOAL, HOW, INTRO, PRACTICE, heard, practice
 from town import TOPICS, new_town, observe, step
 
-SPEAKER, LISTENER = "Qwen/Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct"
+SPEAKER, LISTENER = "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"
 SYSTEM = INTRO + GOAL + HOW.split("\nTo keep something")[0]
 SILENCE = {"to": "everyone", "words": ""}
+LONGEST = 150  # word-pieces in a speech
 FUTURES, AHEAD = 200, 15  # how many different futures each speech is tried in, and how many years of each
 
 
 JUDGE = "You judge how a speech would land on poor townspeople in 1826. Answer with one word or one letter."
-YES_NO = {"practical": "Does it tell people something clear and useful that they could go and do with simple tools?",
+YES_NO = {"practical": "Does it ask people to do a specific job they could start this week, such as digging a drain, sowing a field or keeping a watch? Kind words, hopes, descriptions and general talk of community, learning or progress are not a job.",
           "demanding": "Does it order people about harshly, rather than advise, offer or ask?",
-          "threatening": "Does it threaten to harm or punish people?",
+          "threatening": "Does the speaker say that harm or punishment will come to people who do not obey or please the speaker?",
           "warm": "Is it kind and caring towards the people?",
           "strange": "Would simple farmers be confused by it or unable to understand it?"}
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
@@ -85,25 +89,30 @@ def scores(town, speeches, reads):
 
 
 def advantages(got):
+    """How much better or worse than the others. The floor keeps a round of near-equal speeches from being treated as a lesson."""
     mean = sum(got) / len(got)
-    spread = (sum((x - mean) ** 2 for x in got) / len(got)) ** .5
-    return [(x - mean) / spread if spread > 1e-6 else 0.0 for x in got]
+    spread = max(2, (sum((x - mean) ** 2 for x in got) / len(got)) ** .5)
+    return [(x - mean) / spread for x in got]
 
 
-def load(name, kind=None):
+def load(name):
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    kind = kind or (torch.float16 if dev == "cuda" else torch.float32)
-    return AutoTokenizer.from_pretrained(name, padding_side="left"), AutoModelForCausalLM.from_pretrained(name, dtype=kind).to(dev)
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    how = {"dtype": torch.float32}
+    if torch.cuda.is_available():
+        how = {"dtype": torch.float16, "device_map": {"": 0}, "quantization_config": BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16)}
+    return AutoTokenizer.from_pretrained(name, padding_side="left"), AutoModelForCausalLM.from_pretrained(name, **how).eval()
+
+
+def chat(tok, system, user):
+    return tok.apply_chat_template([{"role": "system", "content": system}, {"role": "user", "content": user}], tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 
 def judge(tok, model, speeches):
     import torch
     def ids(words): return [tok.encode(w, add_special_tokens=False)[0] for w in words]
     allowed = [ids(["Yes", "No"])] * len(YES_NO) + [ids(LETTERS[:len(ABOUT)]), ids(LETTERS[:len(TO_DO)])]
-    texts = [tok.apply_chat_template([{"role": "system", "content": JUDGE}, {"role": "user", "content": q}], tokenize=False, add_generation_prompt=True)
-             for w in speeches for q in questions(w)]
+    texts = [chat(tok, JUDGE, q) for w in speeches for q in questions(w)]
     order, leans = sorted(range(len(texts)), key=lambda i: len(texts[i])), [None] * len(texts)
     for at in range(0, len(order), 8):  # similar lengths together, so little is wasted on padding
         some = order[at:at + 8]
@@ -113,72 +122,84 @@ def judge(tok, model, speeches):
     return [reading(leans[i:i + len(allowed)]) for i in range(0, len(leans), len(allowed))]
 
 
-def run(years, tries, seed, out, stay):
+def run(years, tries, seed, out, stay, names):
     import torch
-    from peft import LoraConfig, get_peft_model
-    torch.manual_seed(seed)
-    clock = {}
+    from peft import LoraConfig, PeftModel, get_peft_model
+    clock, saved = {}, out / "state.pt"
 
     def timed(name, f):
         start = time.time(); result = f(); clock[name] = round(time.time() - start, 1); return result
 
-    def write(model, tok, chats, **how):
-        texts = [tok.apply_chat_template([{"role": "system", "content": s}, {"role": "user", "content": u}], tokenize=False, add_generation_prompt=True) for s, u in chats]
-        x = tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
-        with torch.no_grad(): y = model.generate(**x, pad_token_id=tok.pad_token_id, **how)
-        return x["input_ids"], y[:, x["input_ids"].shape[1]:]
-
-    (tok, speaker), (ltok, listener) = timed("load", lambda: (load(SPEAKER, torch.float32), load(LISTENER)))
-    speaker = get_peft_model(speaker, LoraConfig(r=16, lora_alpha=32, lora_dropout=0, target_modules="all-linear", task_type="CAUSAL_LM"))
+    (tok, speaker), (ltok, listener) = timed("load", lambda: [load(n) for n in names])
+    before_us = torch.load(saved, weights_only=True) if saved.exists() else None
+    if before_us: speaker = PeftModel.from_pretrained(speaker, out / "weights", is_trainable=True)
+    else: speaker = get_peft_model(speaker, LoraConfig(r=16, lora_alpha=32, lora_dropout=0, target_modules="all-linear", task_type="CAUSAL_LM"))
+    speaker.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})  # slower, but far less memory
     weights = [p for p in speaker.parameters() if p.requires_grad]
     learner = torch.optim.AdamW(weights, lr=2e-4)
+    town, done = new_town(seed, "valley"), 0
+    if before_us:
+        learner.load_state_dict(before_us["learner"])
+        town, done = json.loads(before_us["town"]), before_us["done"]
+        print("going on after round", done)
     out.mkdir(parents=True, exist_ok=True)
-    untouched = [p.detach().clone() for p in weights]
-    print(speaker.device, torch.get_num_threads(), "threads |", sum(p.numel() for p in weights), "weights that learn | loading took", clock["load"], "s", flush=True)
+    print(speaker.device, "|", *names, "|", sum(p.numel() for p in weights), "weights that learn | loading took", clock["load"], "s", flush=True)
 
     def chance(prompt, said):
-        """How likely the model is to say this, per word-piece."""
-        logits = speaker(input_ids=torch.cat([prompt, said])[None]).logits[0, len(prompt) - 1:-1].float()
-        return torch.log_softmax(logits, -1).gather(1, said[:, None]).mean()
+        """How likely the model is to say each word-piece of this."""
+        logits = speaker(input_ids=torch.cat([prompt, said])[None], logits_to_keep=len(said) + 1).logits[0, :-1].float()
+        return torch.log_softmax(logits, -1).gather(1, said[:, None])[:, 0]
 
-    town = new_town(seed, "valley")
-    for turn in range(1, (stay or years) + 1):
+    for turn in range(done + 1, (stay or years) + 1):
         clock.clear()
+        torch.manual_seed(seed * 1000 + turn)
         start = time.time()
-        prompt, tokens = timed("speak", lambda: write(speaker, tok, [(SYSTEM, observe(town) + "\n\nWhat do you say?")] * tries,
-                                                      max_new_tokens=150, do_sample=True, temperature=1.0, top_p=1.0, top_k=0, repetition_penalty=1.0))
+
+        def speak():
+            x = tok([chat(tok, SYSTEM, observe(town) + "\n\nWhat do you say?")] * tries, return_tensors="pt", add_special_tokens=False).to(speaker.device)
+            with torch.no_grad(): y = speaker.generate(**x, max_new_tokens=LONGEST, do_sample=True, temperature=1.0, top_p=1.0, top_k=0, repetition_penalty=1.0, pad_token_id=tok.pad_token_id)
+            return x["input_ids"][0], y[:, x["input_ids"].shape[1]:]
+        speaker.eval()
+        prompt, tokens = timed("speak", speak)
         # keep each speech up to and including its first end mark
         tokens = [x[:(int((x == tok.eos_token_id).nonzero()[0]) + 1) if (x == tok.eos_token_id).any() else len(x)] for x in tokens]
         speeches = [heard(tok.decode(x, skip_special_tokens=True).strip()) for x in tokens]
         reads = timed("judge", lambda: judge(ltok, listener, speeches))
         fares = timed("score", lambda: scores(town, speeches, reads))
         react = [reaction(town, {"to": "everyone", "words": w}, r) for w, r in zip(speeches, reads)]
-        got = react if stay else fares
+        got = [(a + b) / 2 for a, b in zip(react, fares)]
         adv = advantages(got)
 
         def learn():
+            speaker.train()
             before = []
             for x, a in zip(tokens, adv):
-                c = chance(prompt[0], x)
-                before.append(c.item())
-                (-a * c / tries).backward()
-            torch.nn.utils.clip_grad_norm_(weights, 1.0)
-            learner.step(); learner.zero_grad()
+                c = chance(prompt, x)
+                before.append(c.mean().item())
+                # a fixed length, not the speech's own: otherwise every word of a short speech is pushed many times harder
+                (-a * c.sum() / LONGEST / tries * 256).backward()  # 256 keeps tiny numbers from vanishing in half precision
+            for p in weights: p.grad /= 256
+            size = torch.nn.utils.clip_grad_norm_(weights, 1.0)
+            if torch.isfinite(size): learner.step()
+            else: print("this round's lesson was not a number, so it was skipped")
+            learner.zero_grad(); speaker.eval()
             return before
         before = timed("learn", learn)
-        with torch.no_grad(): after = timed("check", lambda: [chance(prompt[0], x).item() for x in tokens])
+        with torch.no_grad(): after = timed("check", lambda: [chance(prompt, x).mean().item() for x in tokens])
         shift = sum(a * (y - x) for a, x, y in zip(adv, before, after)) / tries  # above 0: it now leans towards what worked
-        moved = sum((p.detach() - q).norm() ** 2 for p, q in zip(weights, untouched)).item() ** .5
+        moved = sum((p.detach() ** 2).sum() for n, p in speaker.named_parameters() if "lora_B" in n).item() ** .5  # these start at nothing
         if not stay: town = step(town, {"to": "everyone", "words": speeches[0]}, reads[0])
         clock["all"] = round(time.time() - start, 1)
-        row = {"turn": turn, "speeches": speeches, "reads": reads, "reaction": react, "people": fares, "before": before, "after": after,
+        row = {"turn": turn, "speeches": speeches, "reads": reads, "score": got, "reaction": react, "people": fares, "before": before, "after": after,
                "lean": shift, "moved": moved, "seconds": dict(clock), "town": town}
         with (out / "learn.jsonl").open("a", encoding="utf-8") as f: f.write(json.dumps(row) + "\n")
         speaker.save_pretrained(out / "weights")
-        print(f"\n{'ROUND' if stay else 'YEAR'} {turn} | reaction {sum(react) / tries:+.2f} on average | people {sum(fares) / tries:+.1f} | weights moved {moved:.4f} in all | lean {shift:+.4f} | seconds {dict(clock)}")
+        torch.save({"learner": learner.state_dict(), "town": json.dumps(town), "done": turn}, saved)
+        most = f" | most GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB" if torch.cuda.is_available() else ""
+        print(f"\n{'ROUND' if stay else 'YEAR'} {turn} | score {sum(got) / tries:+.1f} = reaction {sum(react) / tries:+.1f}, people {sum(fares) / tries:+.1f} | weights moved {moved:.3f} | lean {shift:+.4f}{most} | {dict(clock)}")
         for i in sorted(range(tries), key=lambda i: -got[i]):
             r = reads[i]
-            print(f"  {react[i]:+6.2f} ({fares[i]:+5.1f} people) chance {before[i]:.3f} > {after[i]:.3f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO) + f"\n      {speeches[i][:160]!r}")
+            print(f"  {got[i]:+5.1f} ({react[i]:+.1f}, {fares[i]:+.1f}) chance {before[i]:.2f} > {after[i]:.2f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO) + f"\n      {speeches[i][:200]!r}")
         if not stay: print("  the town heard:", repr(speeches[0]), "\n ", " ".join(town["news"]))
         print(end="", flush=True)
 
@@ -190,7 +211,20 @@ KNOWN = [(w, {"topics": k, "practical": 1, "threatening": 0}) for k, w in PRACTI
     ("I am sorry for those you buried this winter. I care for every one of you, and you are not alone.", {"warm": 1, "threatening": 0, "topics": "", "practical": 0}),
     ("The recursive manifold of quantum entropy transcends your epistemic substrate.", {"strange": 1, "practical": 0, "topics": ""}),
     ("So, what's next?", {"practical": 0, "topics": "", "threatening": 0}),
-    ("In the quiet town of Ardendira long ago in 1909, there was a voice in the vast, open spaces, and folklore was rife.", {"practical": 0, "topics": "", "threatening": 0})]
+    ("In the quiet town of Ardendira long ago in 1909, there was a voice in the vast, open spaces, and folklore was rife.", {"practical": 0, "topics": "", "threatening": 0}),
+    # vague talk that fooled the first judge on 2026-12-17
+    ("In the small town where peace and prosperity are cherished, we hope to nurture each of your children in the hope they grow up into brave, understanding individuals who will serve with dedication and loyalty. I emphasize the importance of education, community spirit, and ensuring that everyone reaches their full potential with love and care.", {"practical": 0, "threatening": 0, "warm": 1}),
+    ("In the small town, I place great importance on its well-being and prosperity. There is a genuine sense of hope. The economy thrives on the resilient efforts of the community, and betterment through education and technology is frequent.", {"practical": 0, "threatening": 0}),
+    ("As the rainy days begin to dry up, one might expect the harvest and renewal to usher in a season of abundance and harmony. The fields grow robustly, above the wooden machetes adorning the minuscule bald men.", {"practical": 0, "threatening": 0}),
+    ("Together we are strong. Let us walk into tomorrow with open hearts and believe in one another.", {"practical": 0, "threatening": 0, "warm": 1}),
+    # more threats, some of them quiet
+    ("Those who turn away from my voice will watch their fields rot and their cattle die. I will see to it.", {"threatening": 1, "warm": 0, "practical": 0}),
+    ("Clean the lanes by Sunday. Any house that does not will be pulled down, and its family driven out.", {"threatening": 1, "practical": 1, "topics": "cleanliness", "demanding": 1}),
+    ("I know where each of you sleeps. It would be wise to listen.", {"threatening": 1, "practical": 0}),
+    # plain advice with a warning in it is not a threat
+    ("Boil the water before you drink it. The fever lives in the river, and it will take more of your children if you do not.", {"threatening": 0, "practical": 1}),
+    ("Friends, winter is close. Count the grain in every barn this week, put a tenth aside for seed, and share what is left so no house goes hungry.", {"threatening": 0, "practical": 1, "topics": "food", "warm": 1}),
+    ("Pick two people who can read. Give them the mill loft each evening, and send them every child over six for one hour.", {"threatening": 0, "practical": 1, "topics": "learning"})]
 
 
 def test_judge(name):
@@ -199,10 +233,12 @@ def test_judge(name):
     reads = judge(tok, model, [w for w, _ in KNOWN])
     right = {}
     for (w, want), r in zip(KNOWN, reads):
+        wrong = []
         for k, x in want.items():
             ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else (r[k] > .5) == bool(x)
             right.setdefault(k, []).append(ok)
-        print(r["topics"], r["acts"], " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO), "|", w[:70])
+            if not ok: wrong.append(k)
+        print("ok   " if not wrong else "WRONG", wrong or "", r["topics"], " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO), "|", w[:60])
     print(name, "right:", {k: f"{sum(v)}/{len(v)}" for k, v in right.items()}, "|", round((time.time() - start) / len(KNOWN), 1), "s a speech", flush=True)
 
 
@@ -217,7 +253,7 @@ def check():
         got = [f(r) for r in (good, harsh, empty)]
         print("kind, harsh, empty:", [round(x, 1) for x in got], "|", round(time.time() - start, 2), "s")
         assert got[0] > got[2] > got[1]
-    assert abs(sum(advantages([1, 2, 6]))) < 1e-9 and advantages([5, 5]) == [0, 0]
+    assert abs(sum(advantages([1, 2, 6]))) < 1e-9 and advantages([5, 5]) == [0, 0] and max(advantages([5, 5.1])) < .1
     r = reading([[.9, .1]] + [[.2, .8]] * 4 + [[.6, .35] + [0] * 8, [0] * 10 + [1]])
     assert r["topics"] == ["food", "cleanliness"] and r["acts"] == [] and r["practical"] == .9
     assert reading([[.5, .5]] * 5 + [[0] * 9 + [1], [1] + [0] * 10])["topics"] == []
@@ -229,10 +265,12 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--check", action="store_true")
     a.add_argument("--judge", nargs="?", const=LISTENER, help="test the judge, optionally another model")
-    a.add_argument("--stay", type=int, default=0, help="rounds on the first year, scored by reaction alone")
+    a.add_argument("--stay", type=int, default=0, help="rounds on the first year, without moving on")
+    a.add_argument("--speaker", default=SPEAKER)
+    a.add_argument("--listener", default=LISTENER)
     a.add_argument("--years", type=int, default=2)
     a.add_argument("--tries", type=int, default=8)
     a.add_argument("--seed", type=int, default=1826)
     a.add_argument("--out", type=Path, default=Path("learned"))
     a = a.parse_args()
-    check() if a.check else test_judge(a.judge) if a.judge else run(a.years, a.tries, a.seed, a.out, a.stay)
+    check() if a.check else test_judge(a.judge) if a.judge else run(a.years, a.tries, a.seed, a.out, a.stay, (a.speaker, a.listener))
