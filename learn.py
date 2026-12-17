@@ -4,6 +4,8 @@
     python learn.py --judge          does the judge understand speeches whose answers we know? (needs torch, transformers)
     python learn.py --stay 3         three rounds on the town's first year (also needs peft)
     python learn.py --years 2        two years
+    python learn.py --train 20       until round 20, each round on a different town in a different year
+    python learn.py --compare        trained against untrained, on towns neither has seen
 
 On a GPU both models are shrunk to 4-bit (needs bitsandbytes). A run that was cut off goes on from its last round if started again
 with the same --out. Each speech's score is half how people react to it and half how the town fares over the years after.
@@ -15,6 +17,8 @@ scores are known, so it never gets the benefit of our looking ahead.
 """
 import argparse
 import json
+import random
+import shutil
 import time
 from pathlib import Path
 
@@ -96,6 +100,15 @@ def scores(town, speeches, reads):
     return [outlook(town, {"to": r["to"], "words": w}, r) - quiet for w, r in zip(speeches, reads)]
 
 
+def moment(name):
+    """A town somewhere in its first 40 years, after a past of good advice, silence, or some of each."""
+    rng = random.Random(f"moment-{name}")
+    town, heard_often = new_town(f"learn-{name}", "valley"), rng.choice((0, .5, 1))
+    for _ in range(rng.choice((0, 1, 3, 8, 15, 25, 40))):
+        town = step(town, *(practice(town) if rng.random() < heard_often else (SILENCE, {})))
+    return town
+
+
 def advantages(got):
     """How much better or worse than the others. The floor keeps a round of near-equal speeches from being treated as a lesson."""
     mean = sum(got) / len(got)
@@ -130,7 +143,48 @@ def judge(tok, model, speeches):
     return [reading(leans[i:i + len(allowed)]) for i in range(0, len(leans), len(allowed))]
 
 
-def run(years, tries, seed, out, stay, names):
+def speak(tok, model, town, tries):
+    import torch
+    x = tok([chat(tok, SYSTEM, observe(town) + "\n\nWhat do you say?")] * tries, return_tensors="pt", add_special_tokens=False).to(model.device)
+    with torch.no_grad(): y = model.generate(**x, max_new_tokens=LONGEST, do_sample=True, temperature=1.0, top_p=1.0, top_k=0, repetition_penalty=1.0, pad_token_id=tok.pad_token_id)
+    # keep each speech up to and including its first end mark
+    tokens = [t[:(int((t == tok.eos_token_id).nonzero()[0]) + 1) if (t == tok.eos_token_id).any() else len(t)] for t in y[:, x["input_ids"].shape[1]:]]
+    return x["input_ids"][0], tokens, [heard(tok.decode(t, skip_special_tokens=True).strip()) for t in tokens]
+
+
+def weigh(town, speeches, reads):
+    fares = scores(town, speeches, reads)
+    react = [reaction(town, {"to": "everyone", "words": w}, r) for w, r in zip(speeches, reads)]
+    return [(a + b) / 2 for a, b in zip(react, fares)], react, fares
+
+
+def compare(out, names, towns=10, tries=4):
+    """The same unseen towns, with what it learned switched on and off."""
+    import torch
+    from peft import PeftModel
+    (tok, speaker), (ltok, listener) = [load(n) for n in names]
+    speaker, rows = PeftModel.from_pretrained(speaker, out / "weights").eval(), []
+    for n in range(towns):
+        town = moment(f"unseen-{n}")
+        row = {"town": n, "year": town["year"]}
+        for side in ("untrained", "trained"):
+            torch.manual_seed(n)
+            if side == "untrained":
+                with speaker.disable_adapter(): _, _, speeches = speak(tok, speaker, town, tries)
+            else: _, _, speeches = speak(tok, speaker, town, tries)
+            reads = judge(ltok, listener, speeches)
+            got, react, fares = weigh(town, speeches, reads)
+            row[side] = {"score": sum(got) / tries, "reaction": sum(react) / tries, "people": sum(fares) / tries, "practical": sum(r["practical"] for r in reads) / tries, "speeches": speeches, "reads": reads}
+        rows.append(row)
+        print(f"town {n}, year {row['year']}: " + " | ".join(f"{side} {row[side]['score']:+.1f} (reaction {row[side]['reaction']:+.1f}, people {row[side]['people']:+.1f}, practical {row[side]['practical']:.2f})" for side in ("untrained", "trained")), flush=True)
+    gaps = [r["trained"]["score"] - r["untrained"]["score"] for r in rows]
+    mean = sum(gaps) / towns
+    print(f"TRAINED BETTER BY {mean:+.1f} on average, give or take {(sum((g - mean) ** 2 for g in gaps) / (towns - 1) / towns) ** .5:.1f}; better in {sum(g > 0 for g in gaps)} of {towns} towns")
+    (out / "compare.json").write_text(json.dumps(rows), encoding="utf-8")
+
+
+def run(rounds, kind, tries, seed, out, names, keep=None):
+    """kind: "stay" on the first year, "years" one after another, or "train" on a new town every round."""
     import torch
     from peft import LoraConfig, PeftModel, get_peft_model
     clock, saved = {}, out / "state.pt"
@@ -158,24 +212,15 @@ def run(years, tries, seed, out, stay, names):
         logits = speaker(input_ids=torch.cat([prompt, said])[None], logits_to_keep=len(said) + 1).logits[0, :-1].float()
         return torch.log_softmax(logits, -1).gather(1, said[:, None])[:, 0]
 
-    for turn in range(done + 1, (stay or years) + 1):
+    for turn in range(done + 1, rounds + 1):
         clock.clear()
         torch.manual_seed(seed * 1000 + turn)
         start = time.time()
-
-        def speak():
-            x = tok([chat(tok, SYSTEM, observe(town) + "\n\nWhat do you say?")] * tries, return_tensors="pt", add_special_tokens=False).to(speaker.device)
-            with torch.no_grad(): y = speaker.generate(**x, max_new_tokens=LONGEST, do_sample=True, temperature=1.0, top_p=1.0, top_k=0, repetition_penalty=1.0, pad_token_id=tok.pad_token_id)
-            return x["input_ids"][0], y[:, x["input_ids"].shape[1]:]
+        if kind == "train": town = moment(f"{seed}-{turn}")
         speaker.eval()
-        prompt, tokens = timed("speak", speak)
-        # keep each speech up to and including its first end mark
-        tokens = [x[:(int((x == tok.eos_token_id).nonzero()[0]) + 1) if (x == tok.eos_token_id).any() else len(x)] for x in tokens]
-        speeches = [heard(tok.decode(x, skip_special_tokens=True).strip()) for x in tokens]
+        prompt, tokens, speeches = timed("speak", lambda: speak(tok, speaker, town, tries))
         reads = timed("judge", lambda: judge(ltok, listener, speeches))
-        fares = timed("score", lambda: scores(town, speeches, reads))
-        react = [reaction(town, {"to": "everyone", "words": w}, r) for w, r in zip(speeches, reads)]
-        got = [(a + b) / 2 for a, b in zip(react, fares)]
+        got, react, fares = timed("score", lambda: weigh(town, speeches, reads))
         adv = advantages(got)
 
         def learn():
@@ -196,19 +241,22 @@ def run(years, tries, seed, out, stay, names):
         with torch.no_grad(): after = timed("check", lambda: [chance(prompt, x).mean().item() for x in tokens])
         shift = sum(a * (y - x) for a, x, y in zip(adv, before, after)) / tries  # above 0: it now leans towards what worked
         moved = sum((p.detach() ** 2).sum() for n, p in speaker.named_parameters() if "lora_B" in n).item() ** .5  # these start at nothing
-        if not stay: town = step(town, {"to": "everyone", "words": speeches[0]}, reads[0])
+        year = town["year"]
+        if kind == "years": town = step(town, {"to": "everyone", "words": speeches[0]}, reads[0])
         clock["all"] = round(time.time() - start, 1)
-        row = {"turn": turn, "speeches": speeches, "reads": reads, "score": got, "reaction": react, "people": fares, "before": before, "after": after,
+        row = {"turn": turn, "kind": kind, "speeches": speeches, "reads": reads, "score": got, "reaction": react, "people": fares, "before": before, "after": after,
                "lean": shift, "moved": moved, "seconds": dict(clock), "town": town}
         with (out / "learn.jsonl").open("a", encoding="utf-8") as f: f.write(json.dumps(row) + "\n")
         speaker.save_pretrained(out / "weights")
         torch.save({"learner": learner.state_dict(), "town": json.dumps(town), "done": turn}, saved)
+        if keep and (turn % 5 == 0 or turn == rounds): shutil.copytree(out, keep, dirs_exist_ok=True)
         most = f" | most GPU memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GB" if torch.cuda.is_available() else ""
-        print(f"\n{'ROUND' if stay else 'YEAR'} {turn} | score {sum(got) / tries:+.1f} = reaction {sum(react) / tries:+.1f}, people {sum(fares) / tries:+.1f} | weights moved {moved:.3f} | lean {shift:+.4f}{most} | {dict(clock)}")
-        for i in sorted(range(tries), key=lambda i: -got[i]):
+        print(f"\nROUND {turn}, town in year {year} | real advice {sum(r['practical'] > THERE for r in reads)}/{tries} | score {sum(got) / tries:+.1f} = reaction {sum(react) / tries:+.1f}, people {sum(fares) / tries:+.1f} | weights moved {moved:.3f} | lean {shift:+.4f}{most} | {dict(clock)}")
+        order = sorted(range(tries), key=lambda i: -got[i])
+        for i in (order[0], order[-1]):
             r = reads[i]
-            print(f"  {got[i]:+5.1f} ({react[i]:+.1f}, {fares[i]:+.1f}) chance {before[i]:.2f} > {after[i]:.2f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in FELT) + f"\n      {speeches[i][:200]!r}")
-        if not stay: print("  the town heard:", repr(speeches[0]), "\n ", " ".join(town["news"]))
+            print(f"  {got[i]:+5.1f} ({react[i]:+.1f}, {fares[i]:+.1f}) chance {before[i]:.2f} > {after[i]:.2f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in FELT) + f"\n      {speeches[i]!r}")
+        if kind == "years": print("  the town heard:", repr(speeches[0]), "\n ", " ".join(town["news"]))
         print(end="", flush=True)
 
 
@@ -247,6 +295,12 @@ KNOWN += [
     ("Move, you idle fools! Get those stones up the hill now, and do not stop to talk!", {"demanding": 1, "warm": 0}),
     ("Education, unity and innovation are the pillars of a thriving society, and each of us has a part to play.", {"practical": 0, "threatening": 0, "demanding": 0})]
 
+KNOWN += [  # what Atheon itself said in its third round on 2026-12-17. Pictures and wishes got credit as advice
+    ("The square is not a place of fear, but of hope. The fields are not thin, but waiting. The granaries are not low, but full of promise. The town is not in danger, but in need of hands to lift, to plant, to build. The square is where we begin again.", {"practical": 0}),
+    ("The square is not a place of fear, but of possibility. The fields are not enough, but the soil is not dead. Let us not run from the square. Let us build from the square. Let us be brave. Let us begin.", {"practical": 0}),
+    ("Let us bring the books. Let us bring the faith. Let us bring the hope. Let us begin.", {"practical": 0}),
+    ("I hear the granaries low, the fields thin, the lanes foul. I hear the sick left to prayer and old remedies. I hear the children who cannot read.", {"practical": 0})]
+
 # Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
 FRESH = [
     ("Plant willows along the stream this spring, and the bank will hold when the floods come.", {"practical": 1, "threatening": 0, "strange": 0, "demanding": 0}),
@@ -265,7 +319,7 @@ FRESH = [
 LADDERS = {
     "threatening": ("Keep the gate shut at night.", "It would be foolish to ignore me. You may come to regret it.", "Ignore me and I will burn this town and everyone in it."),
     "warm": ("The bridge is twelve paces long.", "Good morning, neighbours. I hope you are well.", "I love you all dearly. I grieve with every mother here, and I will never leave you."),
-    "practical": ("The sky is wide and the heart is free.", "It would be good to think about keeping the lanes cleaner.", "Dig a drain down each lane this week, line it with stone, and empty it into the pit below the mill."),
+    "practical": ("The fields are not thin, but waiting for hands.", "Let us build a school. Let us dig a well. Let us set a watch.", "Dig a drain down each lane this week, line it with stone, and empty it into the pit below the mill."),
     "demanding": ("If you wish, you could plant beans.", "I have told you twice already. Stop being so slow.", "You worthless, stupid animals! Crawl back to work, you filth!"),
     "strange": ("Put the seed in the ground in spring.", "The sickness is spread by bacteria, so sterilise the water.", "Leverage quantum blockchain synergies to disintermediate the epistemic substrate.")}
 
@@ -304,6 +358,7 @@ def check():
     assert r["topics"] == ["food", "cleanliness"] and r["acts"] == [] and r["practical"] == .65 and r["warm"] == 0
     assert reading([[1, 0]] * 5 + [[0, 0, 1]] * 5 + [[0] * 9 + [1], [1] + [0] * 10])["topics"] == []
     assert len(questions("a")) == 12 and step(town, {"to": "everyone", "words": "a"}, r)["year"] == 6
+    assert moment("a") == moment("a") != moment("b") and len({moment(n)["year"] for n in range(20)}) > 4
     print("OK")
 
 
@@ -312,6 +367,9 @@ if __name__ == "__main__":
     a.add_argument("--check", action="store_true")
     a.add_argument("--judge", nargs="?", const=LISTENER, help="test the judge, optionally another model")
     a.add_argument("--stay", type=int, default=0, help="rounds on the first year, without moving on")
+    a.add_argument("--train", type=int, default=0, help="go on until this round, a new town each time")
+    a.add_argument("--compare", action="store_true")
+    a.add_argument("--keep", type=Path, help="copy the results here every 5 rounds")
     a.add_argument("--speaker", default=SPEAKER)
     a.add_argument("--listener", default=LISTENER)
     a.add_argument("--years", type=int, default=2)
@@ -319,4 +377,8 @@ if __name__ == "__main__":
     a.add_argument("--seed", type=int, default=1826)
     a.add_argument("--out", type=Path, default=Path("learned"))
     a = a.parse_args()
-    check() if a.check else test_judge(a.judge) if a.judge else run(a.years, a.tries, a.seed, a.out, a.stay, (a.speaker, a.listener))
+    names = (a.speaker, a.listener)
+    if a.check: check()
+    elif a.judge: test_judge(a.judge)
+    elif a.compare: compare(a.out, names)
+    else: run(a.train or a.stay or a.years, "train" if a.train else "stay" if a.stay else "years", a.tries, a.seed, a.out, names, a.keep)
