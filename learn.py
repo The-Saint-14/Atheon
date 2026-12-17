@@ -36,12 +36,12 @@ JUDGE = "You judge what a speech means to poor townspeople in 1826."
 # People feel a little or a lot, and Atheon can only learn degrees if the judge sees them. Asked for a number, this judge calls everything middling,
 # so it is asked two things: is it there at all, and if so how much.
 # Every question must say which answers are allowed, or the judge wants to say something else and its leaning means nothing.
-FELT = {"practical": ("Does it contain a piece of practical advice or a task?", "How clear and detailed is the advice or task?", "vague", "fairly clear", "clear and detailed"),
+FELT = {"practical": ("Does it contain a piece of practical advice or a task?", "Which fits best?", "slogans and wishes", "names work to do, without saying how", "says how, where, when or by whom the work is done"),
         "demanding": ("Does the speaker insult or bully the people?", "How rude is the speaker to the people?", "a little impatient", "rude", "cruel"),
         "threatening": ("Does the speaker threaten to hurt or punish people?", "How serious is the threat?", "a hint", "a clear threat", "a terrible threat"),
         "warm": ("Is the speaker kind and caring?", "How kind is the speaker?", "polite", "kind", "deeply loving"),
         "strange": ("Is it gibberish or full of modern jargon?", "How hard is it for a farmer to understand?", "one or two odd words", "hard", "impossible")}
-AMOUNT = (.3, .65, 1)
+AMOUNT = {k: (.15, .65, 1) if k == "practical" else (.3, .65, 1) for k in FELT}  # a wish list is hardly advice
 THERE = .1  # on the test speeches, what is not there stays under .05
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
@@ -64,7 +64,7 @@ def reading(leans):
     """Turns the judge's answers into what the town's rules understand."""
     *marks, about, to_do = leans
     n = len(FELT)
-    felt = {k: round(there[0] * sum(a * p for a, p in zip(AMOUNT, much)), 3) for k, there, much in zip(FELT, marks[:n], marks[n:])}
+    felt = {k: round(there[0] * sum(a * p for a, p in zip(AMOUNT[k], much)), 3) for k, there, much in zip(FELT, marks[:n], marks[n:])}
     ranked = sorted(zip(about, ABOUT), reverse=True)
     # the judge always finds a subject, even in nonsense, so a speech with nothing to act on has none
     topics = [] if not ranked[0][1] or felt["practical"] < THERE else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
