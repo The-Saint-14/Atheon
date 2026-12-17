@@ -50,7 +50,8 @@ def reading(leans):
     """Turns the judge's seven answers into what the town's rules understand."""
     *marks, about, to_do = leans
     ranked = sorted(zip(about, ABOUT), reverse=True)
-    topics = [] if not ranked[0][1] else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
+    # the judge always finds a subject, even in nonsense, so a speech with nothing to act on has none
+    topics = [] if not ranked[0][1] or marks[0][0] < .4 else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
     act = max(zip(to_do, TO_DO))[1]
     return {"to": "everyone", "topics": topics, **{k: round(m[0], 3) for k, m in zip(YES_NO, marks)}, "acts": [act] if act else [], "idea": "", "told": ""}
 
