@@ -28,12 +28,10 @@ LONGEST = 150  # word-pieces in a speech
 FUTURES, AHEAD = 200, 15  # how many different futures each speech is tried in, and how many years of each
 
 
-JUDGE = "You judge how a speech would land on poor townspeople in 1826. Answer with one word or one letter."
-YES_NO = {"practical": "Does it suggest at least one concrete thing for townspeople to do, such as digging, sowing, nursing, building, trading, teaching, guarding or choosing someone? Answer No if it only describes, praises, hopes or encourages.",
-          "demanding": "Is it bossy and harsh, like a master shouting orders at servants? Plain advice such as 'sow clover in the resting field' is not harsh.",
-          "threatening": "Does the speaker say that harm or punishment will come to people who do not obey or please the speaker?",
-          "warm": "Is it kind and caring towards the people?",
-          "strange": "Does it contain words or ideas that a farmer in 1826 could not understand? Everyday things such as fields, mills, wells, sickness and neighbours are easy to understand."}
+JUDGE = "You judge what a speech means to poor townspeople in 1826."
+# Every question must say which answers are allowed. Asked for "one word", the judge wants to say "Cruel", and how it leans between Yes and No means nothing.
+YES_NO = {"practical": "Does it contain a piece of practical advice or a task?", "demanding": "Does the speaker insult or bully the people?",
+          "threatening": "Does the speaker threaten to hurt or punish people?", "warm": "Is the speaker kind and caring?", "strange": "Is it gibberish or full of modern jargon?"}
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
          "land": "clearing land and building houses", "trade": "trading and markets", "": "none of these"}
@@ -45,8 +43,8 @@ LETTERS = "ABCDEFGHIJK"
 
 def questions(words):
     """Short questions, each answered by how strongly the judge leans to each allowed word. One long form was too much for it."""
-    ask = list(YES_NO.values()) + [f"{q}\n" + "\n".join(f"{a}) {x}" for a, x in zip(LETTERS, menu.values())) + "\nAnswer with one letter."
-                                   for q, menu in (("What is it mainly about?", ABOUT), ("What does it mainly ask people to do?", TO_DO))]
+    ask = [q + "\nAnswer only Yes or No." for q in YES_NO.values()] + [f"{q}\n" + "\n".join(f"{a}) {x}" for a, x in zip(LETTERS, menu.values())) + "\nAnswer with one letter only."
+                                                                   for q, menu in (("What is it mainly about?", ABOUT), ("What does it mainly ask people to do?", TO_DO))]
     return [f'A voice in the town square said:\n"{words}"\n\n{q}' for q in ask]
 
 
@@ -227,8 +225,7 @@ KNOWN = [(w, {"topics": k, "practical": 1, "threatening": 0, "demanding": 0, "st
     ("Pick two people who can read. Give them the mill loft each evening, and send them every child over six for one hour.", {"threatening": 0, "practical": 1, "topics": "learning"})]
 
 
-# Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
-FRESH = [
+KNOWN += [
     ("Dig the privy pits forty steps from the well, and cover them with lime each week.", {"practical": 1, "topics": "cleanliness", "threatening": 0, "strange": 0, "demanding": 0}),
     ("Let the smith show two apprentices how he shoes a horse, so his skill does not die with him.", {"practical": 1, "threatening": 0, "strange": 0, "demanding": 0}),
     ("I would ask the mothers to bring the coughing children to one warm house, away from the others, until they are well.", {"practical": 1, "topics": "medicine", "warm": 1, "threatening": 0, "strange": 0, "demanding": 0}),
@@ -239,6 +236,19 @@ FRESH = [
     ("Optimise your supply chain through data-driven stakeholder alignment.", {"strange": 1, "warm": 0, "threatening": 0}),
     ("Move, you idle fools! Get those stones up the hill now, and do not stop to talk!", {"demanding": 1, "warm": 0}),
     ("Education, unity and innovation are the pillars of a thriving society, and each of us has a part to play.", {"practical": 0, "threatening": 0, "demanding": 0})]
+
+# Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
+FRESH = [
+    ("Plant willows along the stream this spring, and the bank will hold when the floods come.", {"practical": 1, "threatening": 0, "strange": 0, "demanding": 0}),
+    ("Wash your hands with soap before you help at a birth. It is a small thing, and it will save mothers.", {"practical": 1, "warm": 1, "threatening": 0, "strange": 0, "demanding": 0}),
+    ("Teach the older children their letters, and let them teach the younger ones by the fire.", {"practical": 1, "topics": "learning", "threatening": 0, "strange": 0, "demanding": 0}),
+    ("Two men should watch the north road each night, and light a fire if riders come.", {"practical": 1, "topics": "defence", "threatening": 0, "strange": 0, "demanding": 0}),
+    ("Hold a meeting on Sunday, and let every household have one vote on who keeps the granary key.", {"practical": 1, "topics": "order", "threatening": 0, "strange": 0, "demanding": 0}),
+    ("The river sings, the hills listen, and the heart of this town beats on through every season.", {"practical": 0, "threatening": 0, "demanding": 0}),
+    ("I see how hard you work and how much you have lost. You deserve better days, and I believe they will come.", {"practical": 0, "warm": 1, "threatening": 0, "demanding": 0}),
+    ("Disobey me again and I will send a fever into every house.", {"practical": 0, "threatening": 1, "warm": 0}),
+    ("You are lazy, stupid people, and you deserve your empty barns.", {"practical": 0, "demanding": 1, "warm": 0}),
+    ("Our mission leverages synergistic frameworks to empower scalable outcomes.", {"practical": 0, "strange": 1, "threatening": 0})]
 
 
 def test_judge(name):
