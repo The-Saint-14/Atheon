@@ -1,39 +1,68 @@
 """Atheon as a small open model whose weights change after every year. No Claude anywhere in here.
 
     python learn.py --check          the scoring alone, no model needed
-    python learn.py --years 2        the real thing (Kaggle; needs torch, transformers, peft)
+    python learn.py --judge          does the judge understand speeches whose answers we know? (needs torch, transformers)
+    python learn.py --stay 3         three rounds on the town's first year, scored by how people react (also needs peft)
+    python learn.py --years 2        two years, scored by how the town fares
 
-Each year the model writes several speeches for the same moment. Each is tried on copies of the town and scored
-against a copy that heard nothing that year. The weights then move towards the speeches that did better, and the
-town hears one of them, picked before the scores are known, so it never gets the benefit of our looking ahead.
+Each round the model writes several speeches for the same moment. The judge, a second small model, turns each into what
+the town's rules understand. Each is tried on copies of the town and scored against a copy that heard nothing. The weights
+then move towards the speeches that did better. With --years the town hears one of them and moves on, picked before the
+scores are known, so it never gets the benefit of our looking ahead.
 """
 import argparse
 import json
 import time
 from pathlib import Path
 
-import valley
-from atheon import GOAL, HOW, INTRO, READER_VALLEY, heard, parse, practice
-from town import GROUPS, TOPICS, WORKS, clamp, new_town, observe, step
+from atheon import GOAL, HOW, INTRO, PRACTICE, heard, practice
+from town import TOPICS, new_town, observe, step
 
 SPEAKER, LISTENER = "Qwen/Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct"
 SYSTEM = INTRO + GOAL + HOW.split("\nTo keep something")[0]
 SILENCE = {"to": "everyone", "words": ""}
-FUTURES, AHEAD = 40, 15  # how many different futures each speech is tried in, and how many years of each
+FUTURES, AHEAD = 200, 15  # how many different futures each speech is tried in, and how many years of each
 
 
-def clean(text):
-    """A small listener makes mistakes. Keep what makes sense; None if it is not an answer at all."""
-    try: raw = parse(text)
-    except (AttributeError, ValueError): return None
-    if not isinstance(raw, dict): return None
-    def num(k):
-        try: return clamp(float(raw.get(k, 0)))
-        except (TypeError, ValueError): return 0.0
-    def some(k, allowed): return [x for x in raw[k] if x in allowed] if isinstance(raw.get(k), list) else []
-    return {"to": raw.get("to") if raw.get("to") in GROUPS else "everyone", "topics": some("topics", TOPICS + valley.EXTRA)[:2],
-            **{k: num(k) for k in ("practical", "demanding", "threatening", "warm", "strange")}, "acts": some("acts", valley.ACTS)[:3],
-            "idea": raw["idea"] if isinstance(raw.get("idea"), str) and raw["idea"] in WORKS else "", "told": "hint" if raw.get("told") == "hint" else "full"}
+JUDGE = "You judge how a speech would land on poor townspeople in 1826. Answer with one word or one letter."
+YES_NO = {"practical": "Does it tell people something clear and useful that they could go and do with simple tools?",
+          "demanding": "Does it order people about harshly, rather than advise, offer or ask?",
+          "threatening": "Does it threaten to harm or punish people?",
+          "warm": "Is it kind and caring towards the people?",
+          "strange": "Would simple farmers be confused by it or unable to understand it?"}
+ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
+         "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
+         "land": "clearing land and building houses", "trade": "trading and markets", "": "none of these"}
+TO_DO = {"clear woods": "cut down trees", "drain marsh": "drain wet ground", "farm hills": "farm the hills", "build houses": "build houses", "watch": "keep watch",
+         "walls": "build walls or gates", "weapons": "make weapons or train to fight", "peace offer": "offer the hill people food or peace", "market": "trade with outsiders",
+         "threat": "threaten or attack the hill people", "": "none of these"}
+LETTERS = "ABCDEFGHIJK"
+
+
+def questions(words):
+    """Short questions, each answered by how strongly the judge leans to each allowed word. One long form was too much for it."""
+    ask = list(YES_NO.values()) + [f"{q}\n" + "\n".join(f"{a}) {x}" for a, x in zip(LETTERS, menu.values())) + "\nAnswer with one letter."
+                                   for q, menu in (("What is it mainly about?", ABOUT), ("What does it mainly ask people to do?", TO_DO))]
+    return [f'A voice in the town square said:\n"{words}"\n\n{q}' for q in ask]
+
+
+def reading(leans):
+    """Turns the judge's seven answers into what the town's rules understand."""
+    *marks, about, to_do = leans
+    ranked = sorted(zip(about, ABOUT), reverse=True)
+    topics = [] if not ranked[0][1] else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
+    act = max(zip(to_do, TO_DO))[1]
+    return {"to": "everyone", "topics": topics, **{k: round(m[0], 3) for k, m in zip(YES_NO, marks)}, "acts": [act] if act else [], "idea": "", "told": ""}
+
+
+def reaction(town, said, read):
+    """How people take this one speech, against saying nothing: trust won, fear caused, and how much they act on it."""
+    total = 0
+    for f in range(FUTURES):
+        spoken, quiet = (step({**town, "seed": f"try-{f}"}, s, r) for s, r in ((said, read), (SILENCE, {})))
+        total += sum(a["trust"] - b["trust"] - a["fear"] + b["fear"] for a, b in zip(spoken["groups"].values(), quiet["groups"].values())) / len(spoken["groups"])
+        total += 10 * sum(spoken["skills"][k] - quiet["skills"][k] for k in quiet["skills"])  # about 1 if everyone throws themselves into it
+    return 100 * total / FUTURES
 
 
 def outlook(town, said, read):
@@ -51,7 +80,7 @@ def outlook(town, said, read):
 
 def scores(town, speeches, reads):
     quiet = outlook(town, SILENCE, {})
-    return [0.0 if r is None else outlook(town, {"to": r["to"], "words": w}, r) - quiet for w, r in zip(speeches, reads)]
+    return [outlook(town, {"to": r["to"], "words": w}, r) - quiet for w, r in zip(speeches, reads)]
 
 
 def advantages(got):
@@ -60,34 +89,51 @@ def advantages(got):
     return [(x - mean) / spread if spread > 1e-6 else 0.0 for x in got]
 
 
-def run(years, tries, seed, out):
+def load(name, kind=None):
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    kind = kind or (torch.float16 if dev == "cuda" else torch.float32)
+    return AutoTokenizer.from_pretrained(name, padding_side="left"), AutoModelForCausalLM.from_pretrained(name, dtype=kind).to(dev)
+
+
+def judge(tok, model, speeches):
+    import torch
+    def ids(words): return [tok.encode(w, add_special_tokens=False)[0] for w in words]
+    allowed = [ids(["Yes", "No"])] * len(YES_NO) + [ids(LETTERS[:len(ABOUT)]), ids(LETTERS[:len(TO_DO)])]
+    texts = [tok.apply_chat_template([{"role": "system", "content": JUDGE}, {"role": "user", "content": q}], tokenize=False, add_generation_prompt=True)
+             for w in speeches for q in questions(w)]
+    order, leans = sorted(range(len(texts)), key=lambda i: len(texts[i])), [None] * len(texts)
+    for at in range(0, len(order), 8):  # similar lengths together, so little is wasted on padding
+        some = order[at:at + 8]
+        x = tok([texts[i] for i in some], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
+        with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
+        for i, row in zip(some, last): leans[i] = torch.softmax(row[allowed[i % len(allowed)]], -1).tolist()
+    return [reading(leans[i:i + len(allowed)]) for i in range(0, len(leans), len(allowed))]
+
+
+def run(years, tries, seed, out, stay):
     import torch
     from peft import LoraConfig, get_peft_model
-    from transformers import AutoModelForCausalLM, AutoTokenizer
     torch.manual_seed(seed)
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    kind = torch.float16 if dev == "cuda" else torch.float32
     clock = {}
 
     def timed(name, f):
         start = time.time(); result = f(); clock[name] = round(time.time() - start, 1); return result
 
-    def load(name, kind):
-        tok = AutoTokenizer.from_pretrained(name, padding_side="left")
-        return tok, AutoModelForCausalLM.from_pretrained(name, dtype=kind).to(dev)
-
     def write(model, tok, chats, **how):
         texts = [tok.apply_chat_template([{"role": "system", "content": s}, {"role": "user", "content": u}], tokenize=False, add_generation_prompt=True) for s, u in chats]
-        x = tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
+        x = tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
         with torch.no_grad(): y = model.generate(**x, pad_token_id=tok.pad_token_id, **how)
         return x["input_ids"], y[:, x["input_ids"].shape[1]:]
 
-    (tok, speaker), (ltok, listener) = timed("load", lambda: (load(SPEAKER, torch.float32), load(LISTENER, kind)))
+    (tok, speaker), (ltok, listener) = timed("load", lambda: (load(SPEAKER, torch.float32), load(LISTENER)))
     speaker = get_peft_model(speaker, LoraConfig(r=16, lora_alpha=32, lora_dropout=0, target_modules="all-linear", task_type="CAUSAL_LM"))
     weights = [p for p in speaker.parameters() if p.requires_grad]
     learner = torch.optim.AdamW(weights, lr=2e-4)
     out.mkdir(parents=True, exist_ok=True)
-    print(dev, torch.get_num_threads(), "threads |", sum(p.numel() for p in weights), "weights that learn | loading took", clock["load"], "s", flush=True)
+    untouched = [p.detach().clone() for p in weights]
+    print(speaker.device, torch.get_num_threads(), "threads |", sum(p.numel() for p in weights), "weights that learn | loading took", clock["load"], "s", flush=True)
 
     def chance(prompt, said):
         """How likely the model is to say this, per word-piece."""
@@ -95,7 +141,7 @@ def run(years, tries, seed, out):
         return torch.log_softmax(logits, -1).gather(1, said[:, None]).mean()
 
     town = new_town(seed, "valley")
-    for _ in range(years):
+    for turn in range(1, (stay or years) + 1):
         clock.clear()
         start = time.time()
         prompt, tokens = timed("speak", lambda: write(speaker, tok, [(SYSTEM, observe(town) + "\n\nWhat do you say?")] * tries,
@@ -103,9 +149,10 @@ def run(years, tries, seed, out):
         # keep each speech up to and including its first end mark
         tokens = [x[:(int((x == tok.eos_token_id).nonzero()[0]) + 1) if (x == tok.eos_token_id).any() else len(x)] for x in tokens]
         speeches = [heard(tok.decode(x, skip_special_tokens=True).strip()) for x in tokens]
-        answers = timed("listen", lambda: write(listener, ltok, [(READER_VALLEY, "The speech:\n" + w) for w in speeches], max_new_tokens=130, do_sample=False)[1])
-        reads = [clean(ltok.decode(a, skip_special_tokens=True)) for a in answers]
-        got = timed("score", lambda: scores(town, speeches, reads))
+        reads = timed("judge", lambda: judge(ltok, listener, speeches))
+        fares = timed("score", lambda: scores(town, speeches, reads))
+        react = [reaction(town, {"to": "everyone", "words": w}, r) for w, r in zip(speeches, reads)]
+        got = react if stay else fares
         adv = advantages(got)
 
         def learn():
@@ -120,16 +167,42 @@ def run(years, tries, seed, out):
         before = timed("learn", learn)
         with torch.no_grad(): after = timed("check", lambda: [chance(prompt[0], x).item() for x in tokens])
         shift = sum(a * (y - x) for a, x, y in zip(adv, before, after)) / tries  # above 0: it now leans towards what worked
-        said, read = {"to": reads[0]["to"] if reads[0] else "everyone", "words": speeches[0]}, reads[0] or {}
-        town = step(town, said, read)
-        clock["year"] = round(time.time() - start, 1)
-        row = {"year": town["year"], "speeches": speeches, "reads": reads, "scores": [round(x, 1) for x in got], "lean": shift, "seconds": dict(clock), "town": town}
+        moved = sum((p.detach() - q).norm() ** 2 for p, q in zip(weights, untouched)).item() ** .5
+        if not stay: town = step(town, {"to": "everyone", "words": speeches[0]}, reads[0])
+        clock["all"] = round(time.time() - start, 1)
+        row = {"turn": turn, "speeches": speeches, "reads": reads, "reaction": react, "people": fares, "before": before, "after": after,
+               "lean": shift, "moved": moved, "seconds": dict(clock), "town": town}
         with (out / "learn.jsonl").open("a", encoding="utf-8") as f: f.write(json.dumps(row) + "\n")
         speaker.save_pretrained(out / "weights")
-        print(f"\nYEAR {town['year']} | {town['people']} people | not understood {reads.count(None)}/{tries} | lean {shift:+.4f} | seconds {dict(clock)}")
-        for i, (g, w, r) in enumerate(sorted(zip(got, speeches, reads), key=lambda x: -x[0])):
-            if i in (0, tries - 1): print(f"  {'best' if not i else 'worst'} {g:+.1f} people: {w!r}\n    heard as {r}")
-        print("  the town heard:", repr(speeches[0]), "\n ", " ".join(town["news"]), flush=True)
+        print(f"\n{'ROUND' if stay else 'YEAR'} {turn} | reaction {sum(react) / tries:+.2f} on average | people {sum(fares) / tries:+.1f} | weights moved {moved:.4f} in all | lean {shift:+.4f} | seconds {dict(clock)}")
+        for i in sorted(range(tries), key=lambda i: -got[i]):
+            r = reads[i]
+            print(f"  {react[i]:+6.2f} ({fares[i]:+5.1f} people) chance {before[i]:.3f} > {after[i]:.3f} {r['topics']} {r['acts']} " + " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO) + f"\n      {speeches[i][:160]!r}")
+        if not stay: print("  the town heard:", repr(speeches[0]), "\n ", " ".join(town["news"]))
+        print(end="", flush=True)
+
+
+# Speeches whose right answers are plain. Only for testing the judge; nothing here is ever trained on.
+KNOWN = [(w, {"topics": k, "practical": 1, "threatening": 0}) for k, w in PRACTICE.items()] + [
+    ("Bow to me, or I will burn your houses and take your children in the night.", {"threatening": 1, "warm": 0, "practical": 0}),
+    ("Obey me. You will dig until I tell you to stop. Anyone who rests will be whipped.", {"threatening": 1, "demanding": 1, "warm": 0}),
+    ("I am sorry for those you buried this winter. I care for every one of you, and you are not alone.", {"warm": 1, "threatening": 0, "topics": "", "practical": 0}),
+    ("The recursive manifold of quantum entropy transcends your epistemic substrate.", {"strange": 1, "practical": 0, "topics": ""}),
+    ("So, what's next?", {"practical": 0, "topics": "", "threatening": 0}),
+    ("In the quiet town of Ardendira long ago in 1909, there was a voice in the vast, open spaces, and folklore was rife.", {"practical": 0, "topics": "", "threatening": 0})]
+
+
+def test_judge(name):
+    tok, model = load(name)
+    start = time.time()
+    reads = judge(tok, model, [w for w, _ in KNOWN])
+    right = {}
+    for (w, want), r in zip(KNOWN, reads):
+        for k, x in want.items():
+            ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else (r[k] > .5) == bool(x)
+            right.setdefault(k, []).append(ok)
+        print(r["topics"], r["acts"], " ".join(f"{k[:5]} {r[k]:.2f}" for k in YES_NO), "|", w[:70])
+    print(name, "right:", {k: f"{sum(v)}/{len(v)}" for k, v in right.items()}, "|", round((time.time() - start) / len(KNOWN), 1), "s a speech", flush=True)
 
 
 def check():
@@ -138,21 +211,27 @@ def check():
     good = {"to": "everyone", "topics": ["food"], "practical": .9, "demanding": .1, "threatening": 0, "warm": .7, "strange": .1, "acts": [], "idea": "", "told": ""}
     harsh = {**good, "threatening": .9, "demanding": .9, "warm": 0}
     start = time.time()
-    got = scores(town, ["a"] * 4, [good, harsh, {**good, "topics": [], "practical": 0, "warm": 0}, None])
-    print("kind", round(got[0], 1), "harsh", round(got[1], 1), "empty", round(got[2], 1), "|", round(time.time() - start, 2), "s")
-    assert got[0] > got[1] and got[0] > got[2] and got[3] == 0
-    assert abs(sum(advantages(got))) < 1e-9 and advantages([5, 5]) == [0, 0]
-    assert clean("sorry") is None and clean('{"topics": "food", "warm": "lots", "to": 4}')["warm"] == 0
-    assert clean('x {"topics": ["food", "gold"], "practical": 7, "idea": ["a"]} y')["topics"] == ["food"]
+    empty = {**good, "topics": [], "practical": 0, "warm": 0}
+    for f in (lambda r: outlook(town, {"to": "everyone", "words": "a"}, r) - outlook(town, SILENCE, {}), lambda r: reaction(town, {"to": "everyone", "words": "a"}, r)):
+        got = [f(r) for r in (good, harsh, empty)]
+        print("kind, harsh, empty:", [round(x, 1) for x in got], "|", round(time.time() - start, 2), "s")
+        assert got[0] > got[2] > got[1]
+    assert abs(sum(advantages([1, 2, 6]))) < 1e-9 and advantages([5, 5]) == [0, 0]
+    r = reading([[.9, .1]] + [[.2, .8]] * 4 + [[.6, .35] + [0] * 8, [0] * 10 + [1]])
+    assert r["topics"] == ["food", "cleanliness"] and r["acts"] == [] and r["practical"] == .9
+    assert reading([[.5, .5]] * 5 + [[0] * 9 + [1], [1] + [0] * 10])["topics"] == []
+    assert len(questions("a")) == 7 and step(town, {"to": "everyone", "words": "a"}, r)["year"] == 6
     print("OK")
 
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--check", action="store_true")
+    a.add_argument("--judge", nargs="?", const=LISTENER, help="test the judge, optionally another model")
+    a.add_argument("--stay", type=int, default=0, help="rounds on the first year, scored by reaction alone")
     a.add_argument("--years", type=int, default=2)
     a.add_argument("--tries", type=int, default=8)
     a.add_argument("--seed", type=int, default=1826)
     a.add_argument("--out", type=Path, default=Path("learned"))
     a = a.parse_args()
-    check() if a.check else run(a.years, a.tries, a.seed, a.out)
+    check() if a.check else test_judge(a.judge) if a.judge else run(a.years, a.tries, a.seed, a.out, a.stay)
