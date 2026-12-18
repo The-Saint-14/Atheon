@@ -28,7 +28,7 @@ from town import GROUPS, WORKS, clamp, new_town, observe, step
 BRAIN = "Qwen/Qwen3.5-9B"
 SYSTEM = INTRO + learn.CONTEXT + "They are busy, practical people.\n" + MISSION + HOW
 FUTURES, AHEAD = 120, 10  # fewer futures, and luck outweighs the speech
-SPEECH, REPLY = 260, 45  # word-pieces: Atheon's speech and private notes; one sentence from a group
+SPEECH, REPLY = 320, 45  # word-pieces: Atheon's speech and private notes; one sentence from a group
 
 # ---------------------------------------------------------------- The hard rules. Change these freely.
 TRUST = {"A": ("trust it much more", .06), "B": ("trust it a little more", .03), "C": ("feel no different", 0), "D": ("trust it less", -.04), "E": ("trust it much less", -.10)}
@@ -246,7 +246,7 @@ class Minds:
         torch = self.torch
         self.wear("people")
         starts = [learn.chat(self.tok, *p) for p, _ in asks]
-        lines = [re.split(r"\n|TRUST|FEAR:|DO:", self.tok.decode(x, skip_special_tokens=True).strip())[0].strip() for x in self.write(starts, REPLY)]
+        lines = [re.split(r"\n|TRUST|FEAR:|DO:", self.tok.decode(x, skip_special_tokens=True).strip())[0].strip(' "') for x in self.write(starts, REPLY)]
         got = [{"words": w, "sure": {}, "start": s} for w, s in zip(lines, starts)]
         texts = [s + w for s, w in zip(starts, lines)]
         for q in ("trust", "fear", "do"):

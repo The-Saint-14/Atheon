@@ -50,6 +50,7 @@ FELT = {"practical": ("Does it contain a piece of practical advice or a task?", 
         "warm": ("Is the speaker kind and caring?", "How kind is the speaker?", "polite", "kind", "deeply loving"),
         "strange": ("Is it gibberish or full of modern jargon?", "How hard is it for a farmer to understand?", "one or two odd words", "hard", "impossible")}
 AMOUNT = {k: (.15, .65, 1) if k == "practical" else (.3, .65, 1) for k in FELT}  # a wish list is hardly advice
+SURE = {"threatening": .55, "demanding": .55, "strange": .35}  # a judge less sure than this means no. On the test speeches its faint doubts stay below, real cases above
 THERE = .1  # on the test speeches, what is not there stays under .05
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
@@ -74,7 +75,7 @@ def reading(leans):
     """Turns the judge's answers into what the town's rules understand."""
     *marks, about, to_do, ideas = leans
     n = len(FELT)
-    felt = {k: round(there[0] * sum(a * p for a, p in zip(AMOUNT[k], much)), 3) for k, there, much in zip(FELT, marks[:n], marks[n:])}
+    felt = {k: 0 if there[0] < SURE.get(k, 0) else round(there[0] * sum(a * p for a, p in zip(AMOUNT[k], much)), 3) for k, there, much in zip(FELT, marks[:n], marks[n:])}
     ranked = sorted(zip(about, ABOUT), reverse=True)
     # the judge always finds a subject, even in nonsense, so a speech with nothing to act on has none
     topics = [] if not ranked[0][1] or felt["practical"] < THERE else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
@@ -164,8 +165,9 @@ def judge(tok, model, speeches, batch=8, raw=None):
     reads = [reading(leans[i:i + len(each)]) for i in range(0, len(leans), len(each))]
     # it picks the nearest invention even when there is none (any school becomes a printing press), so it must also stand by it
     claims = [(r, w) for r, w in zip(reads, speeches) if r["idea"]]
-    sure = lean([f'A voice in the town square said:\n"{w}"\n\nDoes the speaker describe this: {IDEAS[r["idea"]]}?\nAnswer only Yes or No.' for r, w in claims], [yes_no] * len(claims))
-    for (r, _), p in zip(claims, sure):
+    sure = lean([f'A voice in the town square said:\n"{w}"\n\nDoes the speaker themselves tell people about this: {IDEAS[r["idea"]]}? Say No if it is only about something near it.\nAnswer only Yes or No.' for r, w in claims], [yes_no] * len(claims))
+    for (r, w), p in zip(claims, sure):
+        if raw is not None: print(f"stands by {r['idea']}: {p[0]:.2f} | {w[:50]}")
         if p[0] < .5: r["idea"] = r["told"] = ""
     return reads
 
