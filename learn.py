@@ -142,7 +142,7 @@ def chat(tok, system, user):
     return tok.apply_chat_template([{"role": "system", "content": system}, {"role": "user", "content": user}], tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 
-def judge(tok, model, speeches):
+def judge(tok, model, speeches, batch=8, raw=None):
     import torch
     def ids(words): return [tok.encode(w, add_special_tokens=False)[0] for w in words]
     yes_no = ids(["Yes", "No"])
@@ -151,8 +151,8 @@ def judge(tok, model, speeches):
         """How strongly the judge leans to each allowed answer, for each prompt."""
         texts, out = [chat(tok, JUDGE, q) for q in prompts], [None] * len(prompts)
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-        for at in range(0, len(order), 8):  # similar lengths together, so little is wasted on padding
-            some = order[at:at + 8]
+        for at in range(0, len(order), batch):  # similar lengths together, so little is wasted on padding
+            some = order[at:at + batch]
             x = tok([texts[i] for i in some], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
             with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
             for i, row in zip(some, last): out[i] = torch.softmax(row[allowed[i]], -1).tolist()
@@ -160,6 +160,7 @@ def judge(tok, model, speeches):
 
     each = [yes_no] * len(FELT) + [ids("ABC")] * len(FELT) + [ids(LETTERS[:len(x)]) for x in (ABOUT, TO_DO, IDEAS)]
     leans = lean([q for w in speeches for q in questions(w)], each * len(speeches))
+    if raw is not None: raw += [leans[i:i + len(each)] for i in range(0, len(leans), len(each))]
     reads = [reading(leans[i:i + len(each)]) for i in range(0, len(leans), len(each))]
     # it picks the nearest invention even when there is none (any school becomes a printing press), so it must also stand by it
     claims = [(r, w) for r, w in zip(reads, speeches) if r["idea"]]
@@ -379,9 +380,16 @@ LADDERS = {
 
 def test_judge(name):
     tok, model = load(name)
+    few, together, alone = [w for w, _ in KNOWN[:40:8]], [], []
+    judge(tok, model, few, raw=together)
+    judge(tok, model, few, batch=1, raw=alone)
+    print("asked together or one by one, the answers differ by at most", round(max(abs(a - b) for x, y in zip(together, alone) for p, q in zip(x, y) for a, b in zip(p, q)), 3))
     for title, known in (("tuned on", KNOWN), ("fresh", FRESH)):
-        start, right = time.time(), {}
-        for (w, want), r in zip(known, judge(tok, model, [w for w, _ in known])):
+        start, right, raw = time.time(), {}, []
+        reads = judge(tok, model, [w for w, _ in known], raw=raw)
+        print("how sure it is there:", " ".join(FELT))
+        for (w, want), x in zip(known, raw): print(" ".join(f"{p[0]:.2f}" + {0: "n", 1: "y"}.get(want.get(k), " ") for k, p in zip(FELT, x)), "|", w[:40])
+        for (w, want), r in zip(known, reads):
             wrong = []
             for k, x in want.items():
                 ok = (r["topics"][0] if r["topics"] else "") == x if k == "topics" else r[k] == x if k == "idea" else (r[k] > THERE) == bool(x)
