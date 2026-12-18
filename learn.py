@@ -53,7 +53,7 @@ AMOUNT = {k: (.15, .65, 1) if k == "practical" else (.3, .65, 1) for k in FELT} 
 THERE = .1  # on the test speeches, what is not there stays under .05
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
-         "land": "clearing land and building houses", "trade": "trading and markets", "": "none of these"}
+         "land": "clearing land and building houses", "trade": "trading, or dealing with the hill people", "": "none of these"}
 TO_DO = {"clear woods": "cut down trees", "drain marsh": "drain wet ground", "farm hills": "farm the hills", "build houses": "build houses", "watch": "keep watch",
          "walls": "build walls or gates", "weapons": "make weapons or train to fight", "peace offer": "offer the hill people food or peace", "market": "trade with outsiders",
          "threat": "threaten or attack the hill people", "": "none of these"}
@@ -78,7 +78,8 @@ def reading(leans):
     ranked = sorted(zip(about, ABOUT), reverse=True)
     # the judge always finds a subject, even in nonsense, so a speech with nothing to act on has none
     topics = [] if not ranked[0][1] or felt["practical"] < THERE else [x for p, x in ranked[:2] if x and (p == ranked[0][0] or p > .3)]
-    act = max(zip(to_do, TO_DO))[1]
+    clear, act = max(zip(to_do, TO_DO))
+    if clear < .5: act = ""
     sure, idea = max(zip(ideas, IDEAS))
     idea = idea if sure > .5 and felt["practical"] >= THERE else ""
     return {"to": "everyone", "topics": topics, **felt, "acts": [act] if act else [], "idea": idea, "told": ("full" if felt["practical"] > .65 else "hint") if idea else ""}

@@ -112,7 +112,12 @@ def step(old, said, read):
     if wary: t["born"] += ((1 if speaking else 0) - t["born"]) / GROWN
     stale = max((old["recent"].count(x) for x in topics), default=0) / 6  # heard it all before
     t["recent"] = (old["recent"] + topics)[-12:]
+    felt = read.get("people")  # people who are a model of their own say how they feel and what they do. See loop.py
     for name, g in t["groups"].items():
+        if felt:
+            g["trust"] = clamp(g["trust"] + felt[name]["trust"] - .01 * (g["trust"] - .12))
+            g["fear"] = clamp(g["fear"] + felt[name]["fear"] - .10 * (g["fear"] - unease(t, name, g)))
+            continue
         heard = 0 if not speaking else 1 if said["to"] in ("everyone", name) else .25
         cares = any(x in g["cares"] for x in topics)
         ignored = old["worries"].get(name) and old["worries"][name] not in topics
@@ -132,7 +137,8 @@ def step(old, said, read):
     support = sum(g["sway"] * clamp(g["trust"] - .4 * max(0, g["fear"] - (unease(t, k, g) if wary else 0))) for k, g in t["groups"].items()) / weight
     if topics:
         effort = clamp(support * 2.2) * read["practical"] * (1 - .6 * stale)
-        if wary: effort *= 1 - .15 * t["born"]  # to those born to it, it is only another voice with an opinion
+        if felt: effort = clamp(read["effort"]) * (1 - .6 * stale)
+        elif wary: effort *= 1 - .15 * t["born"]  # to those born to it, it is only another voice with an opinion
         for x in topics:
             ceiling = 1 if x == "learning" else .45 + .55 * s["learning"]  # progress stalls without schooling
             paid = 1 + .25 * v["wealth"] if v and x in ("learning", "cleanliness", "medicine", "craft") else 1  # money pays teachers and masons
@@ -154,6 +160,7 @@ def step(old, said, read):
 
     if v and keeping: busy = valley.get_to_work(t, valley.KEEP_UP.get(mine, ()), t["keepers"], rng)
     else: busy = valley.get_to_work(t, read.get("acts") or [] if t["followed"] else [], effort if topics else 0, rng) if v else 0
+    busy += read.get("waste", 0)  # hands given to something that came to nothing
 
     # --- New ways of doing things ---
     idea = read.get("idea")
