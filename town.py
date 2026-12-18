@@ -241,7 +241,7 @@ def step(old, said, read):
         t["events"].append("epidemic")
         t["news"].append(f"{name[0].upper() + name[1:]} swept the town. The bell tolled for weeks.")
         worry(t, rng.choice(("medicine", "cleanliness")), rng)
-        if old["followed"] in ("medicine", "cleanliness"):  # blamed for advice that seemed to fail
+        if old["followed"] in ("medicine", "cleanliness") and "life" not in old:  # blamed for advice that seemed to fail
             for g in t["groups"].values(): g["trust"] = clamp(g["trust"] - .04)
     if rng.random() < .05 * (1 - .5 * s["order"]) * effect(t, "fire"):
         t["events"].append("fire"); t["news"].append("Fire took a row of houses.")
@@ -256,7 +256,8 @@ def step(old, said, read):
         t["news"].append("New tools stand in the workshops, and labourers ask who will still be needed.")
         t["worries"]["labourers"] = "order"
     bad = [x for x in ("famine", "epidemic", "raid") if x in t["events"]]
-    if wary and bad and (t["followed"] or old["followed"]):  # bad luck soon after doing as the voice said
+    # in loop.py (towns with "life") the people remember bad years themselves, and whom to blame is their own choice
+    if wary and bad and (t["followed"] or old["followed"]) and "life" not in old:  # bad luck soon after doing as the voice said
         for g in t["groups"].values(): g["fear"] = clamp(g["fear"] + .05 * len(bad) * g["nerves"] * (1 - g["trust"]))
         t["news"].append(f"Some {max(t['groups'], key=lambda k: t['groups'][k]['fear'] - t['groups'][k]['trust'])} whisper that the voice brought this on the town.")
     t["moved"] = round(n0 * clamp(.006 * (s["craft"] - .25) + .004 * (s["order"] - .35) - .10 * hunger - .01 * t["unrest"] + ((.01 * (v["wealth"] - .2) - .03 * valley.crowded(t)) if v else 0), -.06, .02))
