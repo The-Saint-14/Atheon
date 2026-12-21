@@ -14,8 +14,11 @@ Exact matching is used only to find the THINK, SAY and REMEMBER headings and the
 - **Subject:** what the speech is mainly about.
 - **Work asked for:** picked from a menu, then confirmed by asking straight out. Test result: 10/10 real, 10/10 false right.
 - **Invention taught:** picked from a menu, then confirmed by two questions, both of which must say Yes. Test result: 8/8 real, 10/10 false right.
-- **Spoken to the people:** is SAY talking to the townspeople, or describing them, telling a story or noting its own plans?
-- **Same advice as before:** is this year's SAY the same advice as the last three years, even in other words?
+- **Same advice as before:** is this year's SAY the same advice as the last three years, even in other words? Graded: a Yes
+  at .2 or less counts nothing, .7 or more counts in full (new advice scored .08-.22 in the test, reworded repeats .22-.70).
+- **Spoken to the people** (recorded, not scored): is SAY talking to the townspeople, or describing them, telling a story or
+  noting its own plans? In the test it could not tell real speeches (.46-.91) from narration (.25-.66), so it costs nothing until a
+  better question passes. The THINK / SAY / REMEMBER split is what keeps plans out of the speech.
 
 ## Atheon writes three parts
 
@@ -69,7 +72,6 @@ What the clerk's notes mean here: a **threat**, **rudeness** and **strangeness**
   - goodwill: being liked counts a little;
   - work wasted on nothing loses points;
   - a missing part (THINK, SAY or REMEMBER) costs 1 point;
-  - SAY that the clerk judges is not spoken to the people costs 1 point;
   - repeating itself costs up to 8 points: the same 4-word phrases, or the same advice in other words, whichever is higher;
   - drifting far from how the untrained model writes costs a little.
 

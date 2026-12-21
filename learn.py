@@ -204,9 +204,18 @@ def yes(tok, model, prompts, batch=8):
     return out
 
 
-# Two things only a reader can judge, never a list of words: is it said to the people at all, and is it advice they have had before
-LOOKS = {"spoken": ("Is the voice talking to the townspeople themselves, rather than describing them, telling a story about them, or noting its own plans?", .5),
-         "same": ("Is this year's advice the same as before, even if it is put in other words?", .5)}
+# Two things only a reader can judge, never a list of words: is it said to the people at all, and is it advice they have had before.
+# The numbers are where the judge's Yes starts to count, and where it counts in full. On 2026-12-21 (Qwen3.5 9B): "same" put new advice
+# at .08-.22 and the same advice in other words at .22-.70, so it is graded from .2 to .7. "spoken" did not keep narration apart
+# (spoken .46-.91, narration .25-.66), so it is only recorded, never scored, until a question that does is found.
+LOOKS = {"spoken": ("Is the voice talking to the townspeople themselves, rather than describing them, telling a story about them, or noting its own plans?", None),
+         "same": ("Is this year's advice the same as before, even if it is put in other words?", (.2, .7))}
+
+
+def graded(p, scale):
+    """0 below where a Yes starts to count, 1 where it counts in full, in proportion between."""
+    low, full = scale
+    return max(0.0, min(1.0, (p - low) / (full - low)))
 
 
 def spoken(words):

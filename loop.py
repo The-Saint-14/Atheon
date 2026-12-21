@@ -46,7 +46,7 @@ SPEECH, REPLY = 450, 45  # word-pieces: all three of Atheon's parts; one sentenc
 ATHEON_DRIFT = .02  # score points lost per unit of drift (summed log-odds against the untrained model) in what Atheon wrote
 PEOPLE_DRIFT = .3  # how strongly the people's choices are held near what the untrained model would choose
 FORMAT = 1.0  # score points lost for each of THINK, SAY and REMEMBER that is missing. Without SAY, Atheon is silent
-NARRATION = 1.0  # score points lost when the clerk judges that SAY is not spoken to the people (a story about them, or plans)
+NARRATION = 0.0  # score points lost when SAY is not spoken to the people. Off: the clerk's question for it failed its test (see learn.LOOKS)
 
 # ---------------------------------------------------------------- The hard rules. Change these freely; RULES.md explains them.
 TRUST = {"A": ("trust it much more", .06), "B": ("trust it a little more", .03), "C": ("feel no different", 0), "D": ("trust it less", -.04), "E": ("trust it much less", -.10)}
@@ -440,14 +440,13 @@ def year(town, records, minds, tries, learning):
     reads = timed("clerk notes", lambda: minds.note(speeches))
     heard_before = [r["said"]["words"] for r in records if r["said"]["words"]][-3:]
     looked = timed("clerk looks", lambda: minds.look(speeches, heard_before))
-    same = [x["same"] if x["same"] >= learn.LOOKS["same"][1] else 0.0 for x in looked]
-    told = [x["spoken"] >= learn.LOOKS["spoken"][1] for x in looked]
+    same = [learn.graded(x["same"], learn.LOOKS["same"][1]) for x in looked]
     asks = [(s, n, allowed(town, n, reads[s])) for s in range(tries) for n in GROUPS]
     answers = timed("people answer", lambda: minds.answer([(group_prompt(town, n, speeches[s], may), may) for s, n, may in asks]))
     by = [{n: a for (i, n, _), a in zip(asks, answers) if i == s} for s in range(tries)]
     earlier, quiet = [r["said"]["words"] for r in records[-10:]], ahead(town, learn.SILENCE, {})
     values = timed("nature", lambda: [value(town, speeches[s], reads[s], by[s], earlier + speeches[:s], quiet,
-                                            {"format": -FORMAT * len(split[s][3]), "narration": 0.0 if told[s] else -NARRATION,
+                                            {"format": -FORMAT * len(split[s][3]), "narration": -NARRATION * (1 - looked[s]["spoken"]),
                                              "drift": -ATHEON_DRIFT * max(0.0, drift[s])}, same[s]) for s in range(tries)])
     moved = {}
     if learning:
@@ -538,7 +537,7 @@ class Pretend:
 
     def drift(self, start_text, tokens): return [0.0] * len(tokens)
 
-    def look(self, speeches, earlier): return [{"spoken": 1.0, "same": .9 if w in earlier else 0.0} for w in speeches]
+    def look(self, speeches, earlier): return [{"spoken": 1.0, "same": .8 if w in earlier else 0.0} for w in speeches]
 
     def note(self, speeches):
         back = {w: k for k, w in learn.PRACTICE.items()}
