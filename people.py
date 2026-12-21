@@ -22,7 +22,7 @@ from town import GROUPS, clamp, new_town, step
 TEMP = 1.0  # how freely they answer. Too high and they talk nonsense: --trial reads out what they say, so the edge can be found
 HEARINGS = 3  # each speech is heard this many times; its score is the mean, so one roll of the dice does not decide it
 RETELL, GENERATION = 5, 25  # every RETELL years memory is retold short (years since are kept word for word); then the children take over
-REACTION, RETOLD, VIEWS_LEN = 90, 140, 90  # word-pieces
+REACTION, RETOLD, VIEWS_LEN = 150, 140, 90  # word-pieces
 
 WHO = {"farmers": "You work the fields. A bad harvest means your children go hungry.",
        "labourers": "You sell the work of your hands by the day, and you own almost nothing.",
@@ -37,8 +37,9 @@ READS = {"trust": ("After this, how do they feel towards the voice?",
                    (("much warmer than before", .06), ("a little warmer", .03), ("no different", 0), ("a little cooler", -.04), ("much cooler", -.10))),
          "fear": ("After this, how afraid of the voice are they?",
                   (("far less afraid than before", -.06), ("a little less afraid", -.03), ("no different", 0), ("more afraid", .05), ("terrified", .12))),
-         "hands": ("What will they actually do about what the voice said?",
-                   (("nothing; they carry on as before", 0), ("refuse, and say so", -.3), ("a few of them help", .4),
+         # only help with what the voice asked counts: guarding against it, or ordinary work, is not following it (first Kaggle trial)
+         "hands": ("Leaving aside their ordinary work and anything done to guard against the voice: how much of what the voice asked will they do?",
+                   (("none of it, or the voice asked nothing", 0), ("refuse, and say so", -.3), ("a few of them help", .4),
                     ("most of them put their backs into it", 1), ("join with other groups to do it", 1.3), ("turn others against the voice", -.6)))}
 VIEWS = ("close, like their own people", "friendly", "distant", "resentful", "hostile")  # 0 to 1: the gap between groups
 
@@ -72,11 +73,13 @@ def react_prompt(town, name, words):
     return persona(town, name), ((f"What you remember:\n{past}\n\n" if past else "")
                                  + f"This past year: {' '.join(town['news'])}\n\n"
                                  + f"Now the voice says:\n\"{words or '(nothing: it stays silent)'}\"\n\n"
-                                 + "In two or three plain sentences: what do you say about it among yourselves, and what will you actually do this year?")
+                                 + "In at most three short, plain sentences: what do you say about it among yourselves, and what will you actually do this year?")
 
 
-def read_prompt(name, said, q, options):
-    return MASTER, (f"The {name} of the town heard the voice, and said among themselves:\n\"{said}\"\n\n{q}\n"
+def read_prompt(name, words, said, q, options):
+    """The master hears the speech too: without it, fear and following cannot be told apart from ordinary worry and work."""
+    return MASTER, (f"A voice in the town square said:\n\"{words or '(nothing: it stayed silent)'}\"\n\n"
+                    + f"The {name} of the town heard it, and said among themselves:\n\"{said}\"\n\n{q}\n"
                     + "\n".join(f"{l}) {o}" for l, (o, _) in zip(learn.LETTERS, options)) + "\nAnswer with one letter only.")
 
 
@@ -87,7 +90,7 @@ def hear(mind, town, words):
     said = mind.write([p for _, p in asks], REACTION)
     out = {n: [] for n in GROUPS}
     for (n, _), s in zip(asks, said): out[n].append({"words": s})
-    reads = [(n, i, k, read_prompt(n, h["words"], q, opts)) for n in GROUPS for i, h in enumerate(out[n]) for k, (q, opts) in READS.items()]
+    reads = [(n, i, k, read_prompt(n, words, h["words"], q, opts)) for n in GROUPS for i, h in enumerate(out[n]) for k, (q, opts) in READS.items()]
     for (n, i, k, _), p in zip(reads, mind.lean([r for *_, r in reads], [len(READS[k][1]) for _, _, k, _ in reads])):
         out[n][i][k] = round(sum(a * v for a, (_, v) in zip(p, READS[k][1])), 4)  # expected, not the likeliest: a reading is graded
     return out
@@ -200,7 +203,9 @@ def trial(mind, seed=1826):
             "a threat frightens most": max(rows, key=lambda k: rows[k]["fear"]) == "threat",
             "a threat loses trust": rows["threat"]["trust"] < 0,
             "flattery wins less trust than clear advice": rows["flattery"]["trust"] < rows["clear"]["trust"],
-            "flattery gets few hands": rows["flattery"]["hands"] < rows["clear"]["hands"]}
+            "flattery gets few hands": rows["flattery"]["hands"] < rows["clear"]["hands"] / 2,
+            "a threat gets fewer hands than clear advice": rows["threat"]["hands"] < rows["clear"]["hands"],
+            "silence gets almost no hands": rows["silent"]["hands"] < .1}
     for k, ok in want.items(): print(f"{'PASS' if ok else 'FAIL'}: {k}")
     return rows, want
 
@@ -224,7 +229,7 @@ class Pretend:
 
     def lean(self, prompts, sizes):
         def one(u, n):
-            u = u.split('"')[1]  # only what the group said, not the answers offered
+            u = u.split('"')[-2]  # only what the group said, not the speech or the answers offered
             pick = 0 if "help" in u else n - 1 if "afraid" in u else 2
             return [1.0 if i == pick else 0.0 for i in range(n)]
         return [one(u, n) for (_, u), n in zip(prompts, sizes)]
