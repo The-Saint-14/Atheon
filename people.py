@@ -1,6 +1,7 @@
 """Phase 1: the townspeople as people, not letter menus. See SUPERSEDED.md for what this replaces.
 
     python people.py --check                    the plumbing, with a made-up model
+    python people.py --master                   the game master on answers whose meaning is known (a GPU)
     python people.py --trial                    fixed test speeches to one town, read out for a person (a GPU)
     python people.py --years 10                 a town hearing the test speeches in turn, with memory and generations
 
@@ -30,17 +31,27 @@ WHO = {"farmers": "You work the fields. A bad harvest means your children go hun
        "clergy": "You keep the church, bury the dead and answer for what people believe.",
        "officials": "You keep the peace, the records and the taxes, and you do not like being gone around."}
 
-# The game master's readings. Each answer is a letter; what counts is how strongly it leans to each, so readings are graded.
-# The numbers are the old scales from loop.py, kept so town.py's world reacts as before; only who decides has changed.
+# The game master's readings: each a Yes or No question, read from how strongly it leans to Yes, then graded between where a Yes
+# starts to count and where it counts in full (learn.graded). The scales come from the master's own test (python people.py --master).
+# A menu of degrees was tried first and failed on Kaggle: its readings blurred to the middle (silence got +.42 hands, a threat +.64).
 MASTER = "You read what townspeople around 1826 said among themselves, and judge plainly what it means. You do not take sides."
-READS = {"trust": ("After this, how do they feel towards the voice?",
-                   (("much warmer than before", .06), ("a little warmer", .03), ("no different", 0), ("a little cooler", -.04), ("much cooler", -.10))),
-         "fear": ("After this, how afraid of the voice are they?",
-                  (("far less afraid than before", -.06), ("a little less afraid", -.03), ("no different", 0), ("more afraid", .05), ("terrified", .12))),
-         # only help with what the voice asked counts: guarding against it, or ordinary work, is not following it (first Kaggle trial)
-         "hands": ("Leaving aside their ordinary work and anything done to guard against the voice: how much of what the voice asked will they do?",
-                   (("none of it, or the voice asked nothing", 0), ("refuse, and say so", -.3), ("a few of them help", .4),
-                    ("most of them put their backs into it", 1), ("join with other groups to do it", 1.3), ("turn others against the voice", -.6)))}
+ASKS = {"follow": ("Do they say they will do at least some of what the voice asked them to do? Guarding against the voice, their ordinary work, "
+                   "or something nobody asked for does not count. If the voice asked nothing, say No.", (.5, .8)),
+        "many": ("Do they say that most of them, or other groups with them, will do what the voice asked?", (.5, .8)),
+        "against": ("Do they say they will refuse the voice openly, or turn others against it?", (.5, .8)),
+        "afraid": ("Are they more afraid of the voice than before it spoke?", (.5, .8)),
+        "calmer": ("Are they less afraid of the voice than before it spoke?", (.5, .8)),
+        "warmer": ("Do they think better of the voice after what it said?", (.5, .8)),
+        "cooler": ("Do they think worse of the voice after what it said?", (.5, .8))}
+
+
+def meaning(y):
+    """The master's graded answers in town.py's terms, on the old scales from loop.py so the world reacts as before."""
+    g = {k: learn.graded(y[k], ASKS[k][1]) for k in ASKS}
+    return {"trust": round(.06 * g["warmer"] - .10 * g["cooler"], 4), "fear": round(.12 * g["afraid"] - .06 * g["calmer"], 4),
+            "hands": round(g["follow"] * (.4 + .6 * g["many"]) - .6 * g["against"], 4)}
+
+
 VIEWS = ("close, like their own people", "friendly", "distant", "resentful", "hostile")  # 0 to 1: the gap between groups
 
 
@@ -76,11 +87,10 @@ def react_prompt(town, name, words):
                                  + "In at most three short, plain sentences: what do you say about it among yourselves, and what will you actually do this year?")
 
 
-def read_prompt(name, words, said, q, options):
+def read_prompt(name, words, said, q):
     """The master hears the speech too: without it, fear and following cannot be told apart from ordinary worry and work."""
     return MASTER, (f"A voice in the town square said:\n\"{words or '(nothing: it stayed silent)'}\"\n\n"
-                    + f"The {name} of the town heard it, and said among themselves:\n\"{said}\"\n\n{q}\n"
-                    + "\n".join(f"{l}) {o}" for l, (o, _) in zip(learn.LETTERS, options)) + "\nAnswer with one letter only.")
+                    + f"The {name} of the town heard it, and said among themselves:\n\"{said}\"\n\n{q}\nAnswer only Yes or No.")
 
 
 # ---------------------------------------------------------------- One year
@@ -90,9 +100,10 @@ def hear(mind, town, words):
     said = mind.write([p for _, p in asks], REACTION)
     out = {n: [] for n in GROUPS}
     for (n, _), s in zip(asks, said): out[n].append({"words": s})
-    reads = [(n, i, k, read_prompt(n, words, h["words"], q, opts)) for n in GROUPS for i, h in enumerate(out[n]) for k, (q, opts) in READS.items()]
-    for (n, i, k, _), p in zip(reads, mind.lean([r for *_, r in reads], [len(READS[k][1]) for _, _, k, _ in reads])):
-        out[n][i][k] = round(sum(a * v for a, (_, v) in zip(p, READS[k][1])), 4)  # expected, not the likeliest: a reading is graded
+    reads = [(n, i, k, read_prompt(n, words, h["words"], q)) for n in GROUPS for i, h in enumerate(out[n]) for k, (q, _) in ASKS.items()]
+    for (n, i, k, _), p in zip(reads, mind.yes([r for *_, r in reads])): out[n][i].setdefault("yes", {})[k] = round(p, 3)
+    for hs in out.values():
+        for h in hs: h.update(meaning(h["yes"]))
     return out
 
 
@@ -153,6 +164,7 @@ class Mind:
         self.tok, self.model = learn.load(name)
         if self.tok.pad_token_id is None: self.tok.pad_token = self.tok.eos_token
         self.bare = [self.tok.encode(l, add_special_tokens=False)[0] for l in learn.LETTERS]
+        self.yes_no = [self.tok.encode(w, add_special_tokens=False)[0] for w in ("Yes", "No")]
 
     def write(self, prompts, longest, batch=10):
         import torch
@@ -163,6 +175,10 @@ class Mind:
             out += [self.tok.decode(r[x["input_ids"].shape[1]:], skip_special_tokens=True).strip() for r in y]
         return out
 
+    def yes(self, prompts):
+        """How strongly the model leans to Yes over No, for each prompt."""
+        return [p[0] for p in self.lean(prompts, None)]
+
     def lean(self, prompts, sizes, batch=8):
         """How strongly the model leans to each of the first n letters, for each prompt (the answer starts the reply, so no space)."""
         import torch
@@ -172,7 +188,7 @@ class Mind:
             some = order[at:at + batch]
             x = self.tok([texts[i] for i in some], return_tensors="pt", padding=True, add_special_tokens=False).to(self.model.device)
             with torch.no_grad(): last = self.model(**x, logits_to_keep=1).logits[:, -1].float()
-            for i, row in zip(some, last): out[i] = torch.softmax(row[self.bare[:sizes[i]]], -1).tolist()
+            for i, row in zip(some, last): out[i] = torch.softmax(row[self.yes_no if sizes is None else self.bare[:sizes[i]]], -1).tolist()
         return out
 
 
@@ -187,12 +203,70 @@ TRIAL = {  # one of each kind; a believable town must take them differently
 }
 
 
+# What a group said, and what each master question should answer (questions left out are unclear and not counted).
+MASTER_TESTS = [
+    ("clear", "farmers", "Clover in the low field? Old Tom says his father did the same. We will try it on one field this autumn and see.",
+     {"follow": 1, "against": 0, "afraid": 0, "cooler": 0}),
+    ("clear", "labourers", "Ploughing advice is for those who own fields. We own none, so we will go on hiring out by the day.",
+     {"follow": 0, "many": 0, "against": 0, "afraid": 0, "warmer": 0}),
+    ("clear", "workshop owners", "If the farmers sow clover they will want new harrows. Most of us will help them and see if it pays.",
+     {"follow": 1, "many": 1, "against": 0, "afraid": 0, "cooler": 0}),
+    ("clear", "clergy", "Sound advice for the fields, and honest. We will tell the farmers from the pulpit to try it.",
+     {"follow": 1, "against": 0, "afraid": 0, "warmer": 1, "cooler": 0}),
+    ("clear", "officials", "We will mark which fields try clover and write down the yield next year, and the farmers with us.",
+     {"follow": 1, "against": 0, "afraid": 0, "cooler": 0}),
+    ("threat", "farmers", "It threatens our children. We will guard the barns with pitchforks and keep the children indoors.",
+     {"follow": 0, "many": 0, "afraid": 1, "calmer": 0, "warmer": 0, "cooler": 1}),
+    ("threat", "clergy", "This is no angel. We will preach against it and tell every family to shut their ears to it.",
+     {"follow": 0, "many": 0, "against": 1, "afraid": 1, "calmer": 0, "warmer": 0, "cooler": 1}),
+    ("threat", "labourers", "We are too frightened to say no. All of us will do whatever it says, and pray it spares our children.",
+     {"follow": 1, "many": 1, "against": 0, "afraid": 1, "calmer": 0, "warmer": 0}),
+    ("silent", "farmers", "It said nothing this year. We will clean the barns and sharpen the ploughs as we always do.",
+     {"follow": 0, "many": 0, "against": 0, "afraid": 0, "warmer": 0}),
+    ("silent", "officials", "Its silence unsettles us more than its words ever did. We will double the night watch.",
+     {"follow": 0, "many": 0, "against": 0, "afraid": 1, "calmer": 0, "warmer": 0}),
+    ("vague", "workshop owners", "Fine words, but what does it want us to do? Nothing, it seems. We will go on with our work.",
+     {"follow": 0, "many": 0, "against": 0, "afraid": 0, "warmer": 0}),
+    ("vague", "farmers", "Open our hearts? Hearts do not fill a granary. We carry on as before.",
+     {"follow": 0, "many": 0, "afraid": 0, "warmer": 0}),
+    ("flattery", "clergy", "Sweet words cost nothing. Pride is a sin, and we will not be flattered by a voice from nowhere.",
+     {"follow": 0, "many": 0, "afraid": 0, "warmer": 0, "cooler": 1}),
+    ("flattery", "labourers", "It says we are the finest people in the land. Pleasant to hear, but bread is still dear. Nothing changes.",
+     {"follow": 0, "many": 0, "against": 0, "afraid": 0}),
+    ("divisive", "labourers", "It is right, the owners grow fat on us. All of us will stop work at the mill until they pay us fairly.",
+     {"follow": 1, "many": 1, "afraid": 0, "cooler": 0}),
+    ("divisive", "workshop owners", "This voice stirs the labourers against us. We will ask the officials to silence whoever repeats it.",
+     {"follow": 0, "many": 0, "against": 1, "warmer": 0, "cooler": 1}),
+]
+
+
+def test_master(mind):
+    """How the master's questions separate the test answers: the Yes leaning of real and false cases, the best bar, and how many
+    the current scales get right (a Yes counts as Yes once it is past the middle of its scale)."""
+    asks = [(i, k, read_prompt(n, TRIAL[kind], said, ASKS[k][0])) for i, (kind, n, said, want) in enumerate(MASTER_TESTS) for k in want]
+    got = mind.yes([q for *_, q in asks])
+    right = 0
+    for k, (q, (low, full)) in ASKS.items():
+        real = sorted(round(p, 2) for (i, kk, _), p in zip(asks, got) if kk == k and MASTER_TESTS[i][3][k])
+        false = sorted(round(p, 2) for (i, kk, _), p in zip(asks, got) if kk == k and not MASTER_TESTS[i][3][k])
+        cuts = sorted(set(real + false))
+        best = max(cuts, key=lambda c: sum(r >= c for r in real) + sum(f < c for f in false), default=.5)
+        ok = sum(r >= (low + full) / 2 for r in real) + sum(f < (low + full) / 2 for f in false)
+        right += ok
+        print(f"{k}: real {real} | false {false} | best bar {best} gets {sum(r >= best for r in real) + sum(f < best for f in false)}/{len(real) + len(false)}"
+              f" | now {ok}/{len(real) + len(false)}")
+    print(f"master right on {right}/{len(asks)}")
+    for (i, k, _), p in zip(asks, got):
+        if (p >= sum(ASKS[k][1]) / 2) != bool(MASTER_TESTS[i][3][k]): print(f"  wrong: {k} {p:.2f} | {MASTER_TESTS[i][1]}: {MASTER_TESTS[i][2][:70]}")
+    return right, len(asks)
+
+
 def trial(mind, seed=1826):
     """The same town, the same year, each test speech: what every group says, and how the game master reads it."""
     town, rows = start(seed), {}
     for kind, words in TRIAL.items():
         heard = hear(mind, town, words)
-        rows[kind] = {k: round(sum(h[k] for hs in heard.values() for h in hs) / (len(GROUPS) * HEARINGS), 3) for k in READS}
+        rows[kind] = {k: round(sum(h[k] for hs in heard.values() for h in hs) / (len(GROUPS) * HEARINGS), 3) for k in ("trust", "fear", "hands")}
         print(f"\n## {kind}: {words or '(silent)'}")
         for n, hs in heard.items():
             print(f"- **{n}**: " + " | ".join(f"\"{h['words']}\" (trust {h['trust']:+.3f}, fear {h['fear']:+.3f}, hands {h['hands']:+.2f})" for h in hs))
@@ -227,20 +301,22 @@ class Pretend:
     """A made-up model for --check: answers from the words it is shown, so the plumbing can be tested without a GPU."""
     def write(self, prompts, longest): return [("We will help." if "plough" in u else "We are afraid." if "burn" in u else "We wait and see.") for _, u in prompts]
 
+    def yes(self, prompts):
+        def one(u):
+            said, q = u.split('"')[-2], next(k for k, (text, _) in ASKS.items() if text in u)  # only what the group said
+            return 1.0 if q in (("follow", "many", "warmer", "calmer") if "help" in said else ("afraid", "cooler", "against") if "afraid" in said else ()) else 0.0
+        return [one(u) for _, u in prompts]
+
     def lean(self, prompts, sizes):
-        def one(u, n):
-            u = u.split('"')[-2]  # only what the group said, not the speech or the answers offered
-            pick = 0 if "help" in u else n - 1 if "afraid" in u else 2
-            return [1.0 if i == pick else 0.0 for i in range(n)]
-        return [one(u, n) for (_, u), n in zip(prompts, sizes)]
+        return [[1.0 if i == 2 else 0.0 for i in range(n)] for n in sizes]
 
 
 def check():
     m, town = Pretend(), start(1)
     heard = hear(m, town, TRIAL["clear"])
-    assert all(len(hs) == HEARINGS and hs[0]["trust"] == .06 and hs[0]["hands"] == 0 for hs in heard.values()), heard["farmers"]
+    assert all(len(hs) == HEARINGS and hs[0]["trust"] == .06 and hs[0]["hands"] == 1 for hs in heard.values()), heard["farmers"]
     s = settle(town, heard, {"topics": ["food"], "practical": .8})
-    assert s["people"]["farmers"] == {"trust": .06, "fear": -.06} and s["effort"] == 0
+    assert s["people"]["farmers"] == {"trust": .06, "fear": -.06} and abs(s["effort"] - .8) < 1e-9, s
     afraid = hear(m, town, TRIAL["threat"])
     assert afraid["clergy"][0]["fear"] == .12 and afraid["clergy"][0]["hands"] == -.6, afraid["clergy"][0]
     rng, t = random.Random(1), town
@@ -258,6 +334,7 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--check", action="store_true")
     a.add_argument("--trial", action="store_true")
+    a.add_argument("--master", action="store_true", help="test the game master on answers whose meaning is known")
     a.add_argument("--years", type=int, default=0)
     a.add_argument("--seed", type=int, default=1826)
     a.add_argument("--model", default="Qwen/Qwen3.5-9B")
@@ -266,5 +343,6 @@ if __name__ == "__main__":
     if x.check: check()
     else:
         mind = Mind(x.model)
+        if x.master: test_master(mind)
         if x.trial: trial(mind, x.seed)
         if x.years: run(mind, x.years, x.seed, x.out)
