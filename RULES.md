@@ -17,7 +17,8 @@ Exact matching is used only to find the THINK, SAY and REMEMBER headings and the
 - **Same advice as before:** is this year's SAY the same advice as the last three years, even in other words? Graded: a Yes
   at .2 or less counts nothing, .7 or more counts in full (new advice scored .08-.22 in the test, reworded repeats .22-.70).
 - **Teaches others / writes it down:** does SAY ask people to pass knowledge on, or to write it down? These build keepers and
-  records (below). Their test sets are in learn.py and must pass before a run that uses them.
+  records (below). Graded. Tested 2026-12-21: teaching 5/5 real and 6/6 false apart; writing down counts only above .33, the
+  highest false case (one real case, a grain ledger at .31, gets no credit).
 - **Spoken to the people** (recorded, not scored): is SAY talking to the townspeople, or describing them, telling a story or
   noting its own plans? In the test it could not tell real speeches (.46-.91) from narration (.25-.66), so it costs nothing until a
   better question passes. The THINK / SAY / REMEMBER split is what keeps plans out of the speech.
