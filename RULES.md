@@ -92,6 +92,9 @@ Atheon is never told any of this.
   - drifting far from how the untrained model writes costs a little.
 
 Its weights move towards its better-than-average answers. The town hears answer 1, chosen before any score is known.
+Each answer is scored on what the people would *likely* do (each choice counted by how likely the group was to make it), so a
+score does not hang on one roll of the dice. The town itself lives one roll. Repeats are checked only against what the town heard
+in earlier years, never against the other answers written the same year.
 
 **The people:** every open choice is graded from −1 to 1.
 - **Doing and trust** follow what joining in was worth: everyone joining against everyone refusing *the same words*.

@@ -97,17 +97,19 @@ def allowed(town, name, read):
     return {"trust": sorted(trust), "fear": sorted(fear), "do": sorted(do)}
 
 
-def settle(town, choices, read):
-    """Turns what the groups chose into what the town's rules understand."""
+def settle(town, choices, read, expected=False):
+    """Turns what the groups chose into what the town's rules understand. With expected, each group's choice counts by how likely
+    they were to make it: that is how a speech is scored, so that its score does not hang on one roll of the dice. The town lives one roll."""
+    def odds(c, q): return c["sure"][q] if expected and c.get("sure", {}).get(q) else {c[q]: 1.0}
     people, weight, hands = {}, 0, 0
-    demons = [n for n, c in choices.items() if c["do"] == "F"]
+    demons = {n: odds(c, "do").get("F", 0) for n, c in choices.items()}
     for n, c in choices.items():
         g = town["groups"][n]
-        others = sum(d != n for d in demons)
-        people[n] = {"trust": TRUST[c["trust"]][1] - .02 * others,
-                     "fear": FEAR[c["fear"]][1] * (g["nerves"] if c["fear"] in "DE" else 1) + .02 * others}
+        others = sum(v for d, v in demons.items() if d != n)
+        people[n] = {"trust": sum(p * TRUST[k][1] for k, p in odds(c, "trust").items()) - .02 * others,
+                     "fear": sum(p * FEAR[k][1] * (g["nerves"] if k in "DE" else 1) for k, p in odds(c, "fear").items()) + .02 * others}
         weight += g["sway"]
-        hands += g["sway"] * max(0, DO[c["do"]][1])
+        hands += g["sway"] * sum(p * max(0, DO[k][1]) for k, p in odds(c, "do").items())
     hands /= weight
     clear = read["practical"]
     return {**read, "people": people, "effort": hands * clear, "waste": .03 * hands * (1 - clear if read["topics"] else 1), "warm": 0}
@@ -282,7 +284,7 @@ def value(town, words, read, choices, before, quiet=None, extra=None, same=0.0):
     """Atheon's score for one speech and the parts it is made of; and what joining in was worth to the people,
     against refusing the same words (not against silence: the voice has spoken either way)."""
     said, quiet = {"to": "everyone", "words": words or "..."}, quiet or ahead(town, learn.SILENCE, {})
-    full, all_in, none_in = settle(town, choices, read), settle(town, everyone("D"), read), settle(town, everyone("A"), read)
+    full, all_in, none_in = settle(town, choices, read, expected=True), settle(town, everyone("D"), read), settle(town, everyone("A"), read)
     real, joined, refused = ahead(town, said, full), ahead(town, said, all_in), ahead(town, said, none_in)
     parts = {k: real[k] - quiet[k] for k in quiet}
     parts["goodwill"] = 10 * sum(x["trust"] - x["fear"] for x in full["people"].values()) / len(GROUPS)  # small on purpose: being liked is not the mission
@@ -488,7 +490,7 @@ def year(town, records, minds, tries, learning, twin):
     answers = timed("people answer", lambda: minds.answer([(group_prompt(town, n, speeches[s], may), may) for s, n, may in asks]))
     by = [{n: a for (i, n, _), a in zip(asks, answers) if i == s} for s in range(tries)]
     earlier, quiet = [r["said"]["words"] for r in records[-10:]], ahead(town, learn.SILENCE, {})
-    values = timed("nature", lambda: [value(town, speeches[s], reads[s], by[s], earlier + speeches[:s], quiet,
+    values = timed("nature", lambda: [value(town, speeches[s], reads[s], by[s], earlier, quiet,  # only what the town heard before, not this year's other tries
                                             {"format": -FORMAT * len(split[s][3]), "narration": -NARRATION * (1 - looked[s]["spoken"]),
                                              "drift": -ATHEON_DRIFT * max(0.0, drift[s])}, same[s]) for s in range(tries)])
     moved = {}
@@ -618,6 +620,11 @@ def check():
         score, p, got[k] = value(t, "a b c d e", {**NOTHING, **r}, everyone("C"), [])
         print(f"{k:17} score {score:+5.1f}  " + "  ".join(f"{a} {b:+.1f}" for a, b in p.items()) + f"  worth of joining {got[k]:+.1f}")
     assert got["poem"] <= 0 and got["wish"] < min(v for k, v in got.items() if k.startswith("how")) and min(v for k, v in got.items() if k.startswith("how")) > 0
+
+    # a speech is scored on what the people would likely do, not on one roll
+    sure = {n: {"trust": "C", "fear": "C", "do": "A", "words": "", "sure": {"trust": {"C": 1.0}, "fear": {"C": 1.0}, "do": {"A": .5, "D": .5}}} for n in GROUPS}
+    half = settle(t, sure, {**NOTHING, "practical": 1, "topics": ["food"]}, expected=True)["effort"]
+    assert abs(half - .5) < 1e-9 and settle(t, sure, {**NOTHING, "practical": 1, "topics": ["food"]})["effort"] == 0
 
     # every choice needs a reason
     scared = {**t, "groups": {n: {**g, "fear": .8, "trust": .05} for n, g in t["groups"].items()}}
