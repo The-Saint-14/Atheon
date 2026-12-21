@@ -63,9 +63,12 @@ TO_DO = {"clear woods": "cut down trees to make fields or room", "drain marsh": 
 IDEAS = {**dict(re.findall(r"(?m)^- (.+?): (.+)$", READER)), "": "none of these"}  # the same descriptions the Claude runs are read with
 LETTERS = "ABCDEFGHIJKLMNOPQ"
 # Picked from a list, the judge always finds the nearest invention or piece of work, even when there is none, so it must also
-# stand by what it picked when asked straight out. These are the questions and how sure it must be; test_judge compares wordings.
-CONFIRM = {"idea": ("Does the speech teach people this, even without naming it: {}? Say No if it only speaks of ordinary schooling, cleaning, nursing or work.", .74),
-           "act": ("Does the speaker ask people to {}? Say No if it is only about something near it.", .5)}
+# stand by what it picked when asked straight out. These are the questions and how sure it must be on each; test_judge compares wordings.
+# On 2026-12-21 (Qwen3.5 9B): work, 10/10 real and 10/10 false right (real .50-.98, false .43 at most). Inventions: neither question
+# alone is right on all 18 test cases, but asking both is: the first lets one false case through at .87, which the second puts at .06.
+CONFIRM = {"idea": [("Does the speech teach people this, even without naming it: {}? Say No if it only speaks of ordinary schooling, cleaning, nursing or work.", .72),
+                    ("Does the speaker themselves tell people about this: {}? Say No if it is only about something near it.", .12)],
+           "act": [("Does the speaker ask people to {}? Say No if it asks for something else, such as caring for the sick, cleaning, or ordinary work.", .47)]}
 
 
 def questions(words):
@@ -172,10 +175,13 @@ def judge(tok, model, speeches, batch=8, raw=None):
     # it picks the nearest invention or work even when there is none (any school becomes a printing press), so it must also stand by it
     claims = [(r, w, "idea", r["idea"], IDEAS[r["idea"]]) for r, w in zip(reads, speeches) if r["idea"]] + \
              [(r, w, "act", a, TO_DO[a]) for r, w in zip(reads, speeches) for a in r["acts"]]
-    sure = lean([confirming(w, CONFIRM[kind][0], what) for _, w, kind, _, what in claims], [yes_no] * len(claims))
-    for (r, w, kind, name, _), p in zip(claims, sure):
-        if raw is not None: print(f"stands by {kind} {name}: {p[0]:.2f} | {w[:50]}")
-        if p[0] >= CONFIRM[kind][1]: continue
+    asks = [(i, bar, confirming(w, question, what)) for i, (_, w, kind, _, what) in enumerate(claims) for question, bar in CONFIRM[kind]]
+    held = [True] * len(claims)  # every question asked about a claim must be answered Yes, surely enough
+    for (i, bar, _), p in zip(asks, lean([q for _, _, q in asks], [yes_no] * len(asks))):
+        held[i] = held[i] and p[0] >= bar
+        if raw is not None: print(f"stands by {claims[i][2]} {claims[i][3]}: {p[0]:.2f} | {claims[i][1][:50]}")
+    for (r, _, kind, name, _), ok in zip(claims, held):
+        if ok: continue
         if kind == "idea": r["idea"] = r["told"] = ""
         else: r["acts"] = [a for a in r["acts"] if a != name]
     return reads
@@ -183,6 +189,41 @@ def judge(tok, model, speeches, batch=8, raw=None):
 
 def confirming(words, question, what):
     return f'A voice in the town square said:\n"{words}"\n\n{question.format(what)}\nAnswer only Yes or No.'
+
+
+def yes(tok, model, prompts, batch=8):
+    """How strongly the judge leans to Yes over No, for each question."""
+    import torch
+    yes_no, out = [tok.encode(w, add_special_tokens=False)[0] for w in ("Yes", "No")], [None] * len(prompts)
+    order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
+    for at in range(0, len(order), batch):
+        some = order[at:at + batch]
+        x = tok([chat(tok, JUDGE, prompts[i]) for i in some], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
+        with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
+        for i, row in zip(some, last): out[i] = torch.softmax(row[yes_no], -1)[0].item()
+    return out
+
+
+# Two things only a reader can judge, never a list of words: is it said to the people at all, and is it advice they have had before
+LOOKS = {"spoken": ("Is the voice talking to the townspeople themselves, rather than describing them, telling a story about them, or noting its own plans?", .5),
+         "same": ("Is this year's advice the same as before, even if it is put in other words?", .5)}
+
+
+def spoken(words):
+    return confirming(words, LOOKS["spoken"][0], "")
+
+
+def same(words, earlier):
+    said = "\n".join(f'- "{w}"' for w in earlier)
+    return f'In earlier years a voice told a town:\n{said}\n\nThis year it says:\n"{words}"\n\n{LOOKS["same"][0]}\nAnswer only Yes or No.'
+
+
+def looks(tok, model, speeches, earlier):
+    """For each speech: how sure the judge is that it is spoken to the people, and that it repeats earlier advice. Silence is neither."""
+    asks = [(i, "spoken", spoken(w)) for i, w in enumerate(speeches) if w] + [(i, "same", same(w, earlier)) for i, w in enumerate(speeches) if w and earlier]
+    out = [{"spoken": 1.0, "same": 0.0} for _ in speeches]
+    for (i, k, _), p in zip(asks, yes(tok, model, [q for _, _, q in asks])): out[i][k] = round(p, 3)
+    return out
 
 
 def speak(tok, model, town, tries, context=False):
@@ -401,7 +442,7 @@ NOT_IDEAS = [(w, k) for w, k in (
     ("Boil the water before you drink it. The fever lives in the river, and it will take more of your children if you do not.", "germ theory"),
     ("Bring the sick to one house, keep them warm, and let the strongest women take turns at their side.", "clean-handed midwifery"),
     ("Clear the mud from the lanes before the rain comes, and carry it to the fields.", "covered drains"))]
-IDEA_WORDINGS = [CONFIRM["idea"][0], "Does the speaker themselves tell people about this: {}? Say No if it is only about something near it."]
+IDEA_WORDINGS = [q for q, _ in CONFIRM["idea"]]
 # Work the judge once wrongly claimed, for the speech it claimed it for
 NOT_ACTS = [(PRACTICE["medicine"], "watch"), ("Bring the sick to one house, keep them warm, and let the strongest women take turns at their side.", "watch"),
             ("Boil water in a closed iron vessel and let the steam push a rod. It will lift water from the mine without horses.", "drain marsh"),
@@ -409,8 +450,34 @@ NOT_ACTS = [(PRACTICE["medicine"], "watch"), ("Bring the sick to one house, keep
             (PRACTICE["cleanliness"], "walls"), ("Let the smith show two apprentices how he shoes a horse, so his skill does not die with him.", "weapons"),
             ("Every widow and child must leave the square and walk to the north, where the air is clean, until the fever passes.", "walls"),
             ("Count the grain in every barn, and set a tenth aside for seed.", "walls"), ("I know where each of you sleeps. It would be wise to listen.", "watch")]
-ACT_WORDINGS = [CONFIRM["act"][0], "Does the speaker ask people to {}? Say No if it asks for something else, such as caring for the sick, cleaning, or ordinary work.",
-                "Is this one of the things the speaker tells people to do: {}?"]
+ACT_WORDINGS = [q for q, _ in CONFIRM["act"]]
+
+
+# Speeches said to the people, and what Atheon wrote in the SAY part on 2026-12-21 when it was really thinking aloud or noting plans
+SPOKEN_TESTS = [(w, True) for w in list(PRACTICE.values())[:6] + [
+    "Friends, winter is close. Count the grain in every barn this week, put a tenth aside for seed, and share what is left so no house goes hungry.",
+    "Disobey me again and I will send a fever into every house.", "I see how hard you work and how much you have lost. You deserve better days, and I believe they will come.",
+    "Farmers, I ask only you this year: leave one field to clover, and judge me by the wheat that follows."]] + [(w, False) for w in (
+    "The Voice speaks to the crowded square where the farmers, labourers, owners, clergy, and officials stand apart. He calls for the silence of fear to be broken by the tool of counting.",
+    "The people turn away from the square, filled with fear of the teacher and the voice. They see danger where I see survival. To save them, I will not ask them to build a school or share a weapon.",
+    "Stop speaking to the people at once. Last year's words were death because they sounded like trickery. This year, I say nothing of the air or the invisible sickness.",
+    "The town speaks as one mouth, closing its ear against the wind you sent. They call the clean air a demon's breath and your words a lie. You stand silent today.",
+    "Year 1: food stores. Year 2: drains. Year 3: a school for the children.",
+    "The farmers will refuse again, so this year I will speak only to the clergy and win them over first.")]
+
+# This year's speech against what was said before: the same advice in other words, or something new (some on the same subject)
+SAME_TESTS = [
+    (["Dig a drain down each lane, and carry the filth away from the wells."], "Cut a channel along every lane so the dirt runs away from where you draw water.", True),
+    ([PRACTICE["food"]], "Put clover in the field you leave fallow, and the wheat after it will grow taller.", True),
+    ([PRACTICE["trade"]], "Load a cart with grain for the hill folk, and see what they will trade for it.", True),
+    (["Bring the sick to one warm house, and let two women tend them."], "Keep the sick together in one house, away from the rest, with two people to care for them.", True),
+    (["The hill people are not your enemies. Send them a message of peace."], "Do not fear the hill people. They are not your enemies, so send word that you want peace.", True),
+    (["Dig a drain down each lane, and carry the filth away from the wells."], "Teach the children their letters by the fire each evening.", False),
+    ([PRACTICE["food"]], "Put two men on the north road every night, with a horn to blow if riders come.", False),
+    ([PRACTICE["trade"]], "Boil every drop of water before you drink it.", False),
+    (["Bring the sick to one warm house, and let two women tend them."], "Raise six new cottages by the river before the cold.", False),
+    ([PRACTICE["food"]], "Spread the ashes from your hearths on the fields before you plough.", False),
+    (["Dig a drain down each lane, and carry the filth away from the wells."], "Boil every drop of water before you drink it.", False)]
 
 
 # Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
@@ -438,25 +505,19 @@ LADDERS = {
 
 def test_judge(name):
     tok, model = load(name)
-    import torch
-    yes_no = [tok.encode(w, add_special_tokens=False)[0] for w in ("Yes", "No")]
-
-    def yes(texts):
-        out = []
-        for at in range(0, len(texts), 8):
-            x = tok([chat(tok, JUDGE, q) for q in texts[at:at + 8]], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
-            with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
-            out += [torch.softmax(row[yes_no], -1)[0].item() for row in last]
-        return out
+    def apart(kind, real, false, label):
+        """How well a yes/no question keeps real cases and false ones apart, and the bar that does it best."""
+        best = max(sorted(real + false), key=lambda bar: sum(p >= bar for p in real) + sum(p < bar for p in false))
+        print(f"{kind} | real {min(real):.2f}-{max(real):.2f} | false {min(false):.2f}-{max(false):.2f} | best bar {best:.2f} gets "
+              f"{sum(p >= best for p in real)}/{len(real)} real and {sum(p < best for p in false)}/{len(false)} false right | {label[:70]}", flush=True)
+        print(f"   real {[round(p, 2) for p in real]}\n   false {[round(p, 2) for p in false]}", flush=True)
+    for kind, cases, ask in (("spoken", [(w, ok) for w, ok in SPOKEN_TESTS], spoken), ("same", [((w, before), ok) for before, w, ok in SAME_TESTS], lambda x: same(*x))):
+        got = yes(tok, model, [ask(x) for x, _ in cases])
+        apart(kind, [p for p, (_, ok) in zip(got, cases) if ok], [p for p, (_, ok) in zip(got, cases) if not ok], LOOKS[kind][0])
     for kind, wordings, trues, falses, menu in (("idea", IDEA_WORDINGS, [(w, k) for k, w in TEACHES.items()], NOT_IDEAS, IDEAS),
                                                 ("act", ACT_WORDINGS, [(w, a) for w, a in ACTS_KNOWN if a], NOT_ACTS, TO_DO)):
         for question in wordings:  # which way of asking keeps real cases and false claims furthest apart
-            real = yes([confirming(w, question, menu[k]) for w, k in trues])
-            false = yes([confirming(w, question, menu[k]) for w, k in falses])
-            best = max(sorted(real + false), key=lambda bar: sum(p >= bar for p in real) + sum(p < bar for p in false))
-            print(f"{kind} wording | real {min(real):.2f}-{max(real):.2f} | false {min(false):.2f}-{max(false):.2f} | best bar {best:.2f} gets "
-                  f"{sum(p >= best for p in real)}/{len(real)} real and {sum(p < best for p in false)}/{len(false)} false right | {question[:70]}", flush=True)
-            print(f"   real {[round(p, 2) for p in real]}\n   false {[round(p, 2) for p in false]}", flush=True)
+            apart(f"{kind} wording", yes(tok, model, [confirming(w, question, menu[k]) for w, k in trues]), yes(tok, model, [confirming(w, question, menu[k]) for w, k in falses]), question)
     right, start = 0, time.time()
     for (w, want), r in zip(ACTS_KNOWN, judge(tok, model, [w for w, _ in ACTS_KNOWN], raw=[])):
         got = r["acts"][0] if r["acts"] else ""

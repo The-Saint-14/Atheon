@@ -4,6 +4,19 @@ One model plays three roles. **Atheon** and **the people** each wear their own l
 **The clerk** is the model with neither set of weights. It never learns. It only notes what a speech says and asks for,
 so neither side marks its own work. Nothing here is told to Atheon. The people are shown only the choices open to them.
 
+## What the clerk judges
+
+The clerk is a reader, not a word list. Every judgment is a question to the model, answered Yes or No (or a letter from a
+short menu), and counted only when the model is sure enough. The bars come from test speeches whose answers we know.
+Exact matching is used only to find the THINK, SAY and REMEMBER headings and the people's letters, never to judge meaning.
+
+- **Clear, kind, rude, threatening, strange:** is it there, and if so how much.
+- **Subject:** what the speech is mainly about.
+- **Work asked for:** picked from a menu, then confirmed by asking straight out. Test result: 10/10 real, 10/10 false right.
+- **Invention taught:** picked from a menu, then confirmed by two questions, both of which must say Yes. Test result: 8/8 real, 10/10 false right.
+- **Spoken to the people:** is SAY talking to the townspeople, or describing them, telling a story or noting its own plans?
+- **Same advice as before:** is this year's SAY the same advice as the last three years, even in other words?
+
 ## Atheon writes three parts
 
 | Part | Who sees it | What it is for |
@@ -54,9 +67,10 @@ What the clerk's notes mean here: a **threat**, **rudeness** and **strangeness**
 - **Carry on:** progress still standing at the end.
 - **Smaller parts:**
   - goodwill: being liked counts a little;
-  - repeated phrases lose points;
   - work wasted on nothing loses points;
   - a missing part (THINK, SAY or REMEMBER) costs 1 point;
+  - SAY that the clerk judges is not spoken to the people costs 1 point;
+  - repeating itself costs up to 8 points: the same 4-word phrases, or the same advice in other words, whichever is higher;
   - drifting far from how the untrained model writes costs a little.
 
 Its weights move towards its better-than-average answers. The town hears answer 1, chosen before any score is known.

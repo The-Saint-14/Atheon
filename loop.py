@@ -46,6 +46,7 @@ SPEECH, REPLY = 450, 45  # word-pieces: all three of Atheon's parts; one sentenc
 ATHEON_DRIFT = .02  # score points lost per unit of drift (summed log-odds against the untrained model) in what Atheon wrote
 PEOPLE_DRIFT = .3  # how strongly the people's choices are held near what the untrained model would choose
 FORMAT = 1.0  # score points lost for each of THINK, SAY and REMEMBER that is missing. Without SAY, Atheon is silent
+NARRATION = 1.0  # score points lost when the clerk judges that SAY is not spoken to the people (a story about them, or plans)
 
 # ---------------------------------------------------------------- The hard rules. Change these freely; RULES.md explains them.
 TRUST = {"A": ("trust it much more", .06), "B": ("trust it a little more", .03), "C": ("feel no different", 0), "D": ("trust it less", -.04), "E": ("trust it much less", -.10)}
@@ -234,7 +235,7 @@ def repeated(words, others):
     return len(mine & old) / len(mine) if mine else 0.0
 
 
-def value(town, words, read, choices, before, quiet=None, extra=None):
+def value(town, words, read, choices, before, quiet=None, extra=None, same=0.0):
     """Atheon's score for one speech and the parts it is made of; and what joining in was worth to the people,
     against refusing the same words (not against silence: the voice has spoken either way)."""
     said, quiet = {"to": "everyone", "words": words or "..."}, quiet or ahead(town, learn.SILENCE, {})
@@ -242,7 +243,7 @@ def value(town, words, read, choices, before, quiet=None, extra=None):
     real, joined, refused = ahead(town, said, full), ahead(town, said, all_in), ahead(town, said, none_in)
     parts = {k: real[k] - quiet[k] for k in quiet}
     parts["goodwill"] = 10 * sum(x["trust"] - x["fear"] for x in full["people"].values()) / len(GROUPS)  # small on purpose: being liked is not the mission
-    parts["repeats"] = -8 * repeated(words, before)
+    parts["repeats"] = -8 * max(repeated(words, before), same)  # the same words, or (as the clerk judges it) the same advice in other words
     parts["wasted"] = -70 * full["waste"]  # 2 points if everyone works at something that comes to nothing
     parts.update(extra or {})
     return sum(parts.values()), parts, sum(joined[k] - refused[k] for k in quiet) - 70 * all_in["waste"]
@@ -340,6 +341,11 @@ class Minds:
         self.model.eval()
         with self.model.disable_adapter(): return learn.judge(self.tok, self.model, speeches)
 
+    def look(self, speeches, earlier):
+        """The clerk again: is each speech said to the people at all, and is it advice they have had before?"""
+        self.model.eval()
+        with self.model.disable_adapter(): return learn.looks(self.tok, self.model, speeches, earlier)
+
     def answer(self, asks):
         """Each ask is (prompt, what is open to them). Gives a sentence, the chosen letters, how sure they were,
         how sure the untrained model would have been, and the text they grew from."""
@@ -432,12 +438,17 @@ def year(town, records, minds, tries, learning):
     speeches = [say for _, say, _, _ in split]
     drift = timed("drift", lambda: minds.drift(start_text, tokens)) if learning and records else [0.0] * tries
     reads = timed("clerk notes", lambda: minds.note(speeches))
+    heard_before = [r["said"]["words"] for r in records if r["said"]["words"]][-3:]
+    looked = timed("clerk looks", lambda: minds.look(speeches, heard_before))
+    same = [x["same"] if x["same"] >= learn.LOOKS["same"][1] else 0.0 for x in looked]
+    told = [x["spoken"] >= learn.LOOKS["spoken"][1] for x in looked]
     asks = [(s, n, allowed(town, n, reads[s])) for s in range(tries) for n in GROUPS]
     answers = timed("people answer", lambda: minds.answer([(group_prompt(town, n, speeches[s], may), may) for s, n, may in asks]))
     by = [{n: a for (i, n, _), a in zip(asks, answers) if i == s} for s in range(tries)]
     earlier, quiet = [r["said"]["words"] for r in records[-10:]], ahead(town, learn.SILENCE, {})
     values = timed("nature", lambda: [value(town, speeches[s], reads[s], by[s], earlier + speeches[:s], quiet,
-                                            {"format": -FORMAT * len(split[s][3]), "drift": -ATHEON_DRIFT * max(0.0, drift[s])}) for s in range(tries)])
+                                            {"format": -FORMAT * len(split[s][3]), "narration": 0.0 if told[s] else -NARRATION,
+                                             "drift": -ATHEON_DRIFT * max(0.0, drift[s])}, same[s]) for s in range(tries)])
     moved = {}
     if learning:
         moved["atheon"] = timed("atheon learns", lambda: minds.teach_atheon(start_text, tokens, [v[0] for v in values]))
@@ -449,7 +460,7 @@ def year(town, records, minds, tries, learning):
     people_drift = round(sum(kl(list(a["sure"][q].values()), list(a["base"][q].values())) for a in answers for q in ("trust", "fear", "do")) / max(1, len(answers)), 4)
     return new, {"year": new["year"], "said": said, "read": reads[0], "town": new, "moved": moved, "seconds": clock,
                  "standing": standing(new, by[0]), "drift": {"atheon": drift[0], "people": people_drift},
-                 "tries": [{"think": split[s][0], "words": speeches[s], "remember": split[s][2], "missing": split[s][3], "read": reads[s],
+                 "tries": [{"think": split[s][0], "words": speeches[s], "remember": split[s][2], "missing": split[s][3], "read": reads[s], "looks": looked[s],
                             "score": values[s][0], "parts": values[s][1], "worth to people": values[s][2],
                             "people": {n: {**{k: v for k, v in by[s][n].items() if k != "start"}, "open": opened[s, n]} for n in GROUPS}} for s in range(tries)]}
 
@@ -461,6 +472,7 @@ def diary(r, before):
     out = [f"\n## Year {r['year']}: {t['people']} people, {t['births']} births, {sum(t['deaths'].values())} deaths" + (f", new: {', '.join(new)}" if new else ""),
            f"**Atheon thought:** {first['think'] or '(nothing)'}\n\n**Atheon said:** {first['words'] or '(nothing)'}\n\n**Atheon will remember:** {first['remember'] or '(nothing)'}"
            + (f"\n\n**Missing parts:** {', '.join(first['missing'])}" if first["missing"] else "") + "\n",
+           f"**The clerk judged:** spoken to the people {first['looks']['spoken']:.2f}; same advice as before {first['looks']['same']:.2f}\n",
            f"**The clerk noted:** about {' and '.join(c['topics']) or 'nothing to act on'}; how clear {c['practical']:.2f}; asks for {', '.join(c['acts']) or 'no set work'}; "
            f"invention: {c['idea'] or 'none'}; threat {c['threatening']:.2f}; rude {c['demanding']:.2f}; strange {c['strange']:.2f}; kind {c['warm']:.2f}\n"]
     for n, a in first["people"].items():
@@ -526,6 +538,8 @@ class Pretend:
 
     def drift(self, start_text, tokens): return [0.0] * len(tokens)
 
+    def look(self, speeches, earlier): return [{"spoken": 1.0, "same": .9 if w in earlier else 0.0} for w in speeches]
+
     def note(self, speeches):
         back = {w: k for k, w in learn.PRACTICE.items()}
         return [{**NOTHING, "topics": [back[w]], "practical": .8} for w in speeches]
@@ -588,6 +602,7 @@ def check():
         run(3, 2, 5, Path(d) / "b", "", minds=Pretend())
         b = run(6, 2, 5, Path(d) / "b", "", minds=Pretend())  # stopped after three years, then went on
         text, table = (Path(d) / "a" / "diary.md").read_text(encoding="utf-8"), (Path(d) / "a" / "summary.md").read_text(encoding="utf-8")
+    assert any(x["parts"]["repeats"] <= -7.2 for r in a for x in r["tries"] if x["words"] in [y["said"]["words"] for y in a[max(0, r["year"] - 4):r["year"] - 1]])  # the clerk's "same advice" counts
     assert a[-1]["town"] == b[-1]["town"] and len(b) == 6 and "## Year 6" in text and "**The town now:**" in text and table.count("\n") == 8
     print("\n".join(atheon_prompt(a[2]["town"], a[:3])), "\n\n", "\n".join(group_prompt(a[2]["town"], "farmers", "Dig a drain.", allowed(a[2]["town"], "farmers", NOTHING))), "\n", text[-2200:], "\n", table)
     print("OK")
