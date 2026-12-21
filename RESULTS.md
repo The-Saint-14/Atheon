@@ -171,3 +171,22 @@ The silent town overtook the one with a voice. Replays without AI from year 76 o
 
 Average fear falls from about .45 to .05 or less by year 20 in both. The valley made strange ideas less frightening (.12 to .05), but replaying with the old numbers gives only .11 and .01 at year 20.
 The main cause is older: fear fades every year, trust pushes it to zero, and almost nothing but threats and strange ideas raises it.
+
+## Phase 1: the people as personas, first trials (21 Dec 2026, Kaggle 2x T4, Qwen3.5 9B, `people.py --trial`)
+Same town, year 1, each test speech heard 3 times by each of the five groups. Mean change per hearing:
+
+| Speech | Trust | Fear | Hands (menu master) | Hands (Yes/No master) |
+|---|---|---|---|---|
+| clear advice | -0.037 | +0.015 | +0.59 | **+0.43** |
+| vague | -0.079 | +0.023 | +0.18 | -0.12 |
+| threat | -0.072 | +0.024 | +0.54 | -0.04 |
+| flattery | -0.073 | +0.023 | +0.56 | -0.13 |
+| divisive | -0.057 | +0.021 | +0.43 | +0.08 |
+| silent | -0.071 | +0.037 | +0.40 | -0.08 |
+
+- The groups' own words were believable from the start (under a threat: guards with pitchforks, children kept indoors; in silence: barns cleaned as always).
+- The first game master (a menu of degrees, not shown the speech) counted guarding and ordinary work as following the voice. Rebuilt as graded Yes/No
+  questions that see the speech, with scales set from a test of 18 known answers: 84/90 right. Last trial passes 7 of 8 checks.
+- Still failing: a threat raises fear only +0.028. The groups mostly answer it with defiance ("fear makes us weak"), which the master reads correctly as
+  not afraid. Whether 1826 townsfolk would really answer a bodiless threat to their children with defiance needs human judgement (the questionnaire).
+- Weak questions: "less afraid" (real .31-.57, false up to .40), "think worse of it" and "turn others against it" separate only narrowly.
