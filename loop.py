@@ -50,6 +50,7 @@ NARRATION = 0.0  # score points lost when SAY is not spoken to the people. Off: 
 
 # ---------------------------------------------------------------- Carrying on without the voice (the go-dark rules, as in atheon.py)
 DARK_FADE, WRITTEN_FADE = 4.0, 1.5  # with the voice gone, what the town was only told fades this many times faster than usual; written down, only this much
+WORKED = .003  # below this, the work people joined added nothing (a few hands on clear advice add about .01)
 KEEPERS = .55  # at most this share of a trained teacher's force: people the town chose to keep and pass on what they learned go on without the voice
 
 # ---------------------------------------------------------------- The hard rules. Change these freely; RULES.md explains them.
@@ -118,14 +119,15 @@ def settle(town, choices, read, expected=False):
 def live(town, said, read, choices):
     """One year. Afterwards each group remembers what it did and how the year went."""
     t = step(town, said, settle(town, choices, read))
+    idle = step(town, said, settle(town, {n: {**c, "do": "A"} for n, c in choices.items()}, read))  # the same year, with nobody working at it
     t["life"] = {n: {**x, "told": list(x["told"])} for n, x in town["life"].items()}
     trouble = [x for x in ("famine", "epidemic", "raid") if x in t["events"]]
-    gained = sum(t["skills"].values()) - sum(town["skills"].values())
+    gained = sum(t["skills"].values()) - sum(idle["skills"].values())  # what the work itself added, not the town's ups and downs
     about = " and ".join(read["topics"]) or "nothing anyone could do"
     for n, c in choices.items():
         x, joined = t["life"][n], DO[c["do"]][1] > 0
         x["shut"] = max(0, x["shut"] - 1)
-        x["last"] = ("nothing" if gained < .01 else "fruit") if joined else ""
+        x["last"] = ("nothing" if gained < WORKED else "fruit") if joined else ""
         x["trouble"] = joined and bool(trouble)
         if x["last"] == "nothing": x["burned"] += 1  # a disappointment is work that came to nothing, not bad luck
         elif joined: x["burned"] = max(0, x["burned"] - 1)
@@ -663,7 +665,9 @@ def check():
     assert "keepers" not in carry({**helped, "followed": None}, NOTHING, {"teach": .9, "write": .9}, 1.0)  # advice nobody acted on leaves nothing
     print(f"lasting without keepers {lasting(helped, twin):.0%}, with keepers and records {lasting(kept, twin):.0%}")
 
-    # disappointment is work that came to nothing, and twice closes their ears
+    # disappointment is work that came to nothing, and twice closes their ears; a few hands on clear advice is not nothing
+    few = {n: {**c, "do": "C" if n in ("clergy", "officials") else "A"} for n, c in everyone("A").items()}
+    assert all(x["last"] == "fruit" for n, x in live(warm, {"to": "everyone", "words": "a"}, clear_kind, few)["life"].items() if n in ("clergy", "officials"))
     fooled = warm
     for _ in range(3): fooled = live(fooled, {"to": "everyone", "words": "a"}, NOTHING, everyone("D"))
     assert all(x["shut"] and x["burned"] >= 2 and x["last"] == "nothing" for x in fooled["life"].values()) and allowed(fooled, "clergy", NOTHING)["do"] == ["A", "B"]

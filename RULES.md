@@ -58,7 +58,9 @@ What the clerk's notes mean here: a **threat**, **rudeness** and **strangeness**
 **Kind** means warmth .4 or more.
 
 ### Lasting rules
-- **Disappointment:** joining work that came to nothing. Bad luck (fever, famine, raids) is not a disappointment.
+- **Disappointment:** joining work that came to nothing, meaning the town's skills ended no higher than the same year with nobody working
+  (by less than .003; a few hands on clear advice add about .01). The town's own ups and downs and bad luck (fever, famine,
+  raids) are not a disappointment.
 - **Two disappointments in a row:** the group stops listening for 2 years (refuse or carry on only).
 - **Drift:** with nothing said, fear settles back 10% a year towards the group's unease (about .1), and trust 1% towards .12.
 - **Demons:** every group calling it a demon costs each other group .02 trust and adds .02 fear.
