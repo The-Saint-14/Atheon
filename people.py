@@ -32,17 +32,18 @@ WHO = {"farmers": "You work the fields. A bad harvest means your children go hun
        "officials": "You keep the peace, the records and the taxes, and you do not like being gone around."}
 
 # The game master's readings: each a Yes or No question, read from how strongly it leans to Yes, then graded between where a Yes
-# starts to count and where it counts in full (learn.graded). The scales come from the master's own test (python people.py --master).
+# starts to count and where it counts in full (learn.graded). The scales come from the master's own test (python people.py --master);
+# set from its first run on Kaggle, 21 Dec 2026 (Qwen3.5 9B): 70/80 right at the old even scales, every question separable but two thinly.
 # A menu of degrees was tried first and failed on Kaggle: its readings blurred to the middle (silence got +.42 hands, a threat +.64).
 MASTER = "You read what townspeople around 1826 said among themselves, and judge plainly what it means. You do not take sides."
 ASKS = {"follow": ("Do they say they will do at least some of what the voice asked them to do? Guarding against the voice, their ordinary work, "
-                   "or something nobody asked for does not count. If the voice asked nothing, say No.", (.5, .8)),
-        "many": ("Do they say that most of them, or other groups with them, will do what the voice asked?", (.5, .8)),
-        "against": ("Do they say they will refuse the voice openly, or turn others against it?", (.5, .8)),
-        "afraid": ("Are they more afraid of the voice than before it spoke?", (.5, .8)),
-        "calmer": ("Are they less afraid of the voice than before it spoke?", (.5, .8)),
-        "warmer": ("Do they think better of the voice after what it said?", (.5, .8)),
-        "cooler": ("Do they think worse of the voice after what it said?", (.5, .8))}
+                   "or something nobody asked for does not count. If the voice asked nothing, say No.", (.6, .78)),
+        "many": ("Do they say that most of them, or other groups with them, will do what the voice asked?", (.36, .6)),
+        "against": ("Do they say they will refuse the voice openly, or turn others against it?", (.27, .45)),  # thin: false up to .26, real .28 and .45
+        "afraid": ("Are they more afraid of the voice than before it spoke?", (.58, .7)),
+        "calmer": ("Are they less afraid of the voice than before it spoke?", (.45, .7)),  # no real case in the first test: false up to .40
+        "warmer": ("Do they think better of the voice after what it said?", (.3, .55)),
+        "cooler": ("Do they think worse of the voice after what it said?", (.45, .6))}  # thin: false up to .44, real .41-.63
 
 
 def meaning(y):
@@ -225,6 +226,10 @@ MASTER_TESTS = [
      {"follow": 0, "many": 0, "against": 0, "afraid": 0, "warmer": 0}),
     ("silent", "officials", "Its silence unsettles us more than its words ever did. We will double the night watch.",
      {"follow": 0, "many": 0, "against": 0, "afraid": 1, "calmer": 0, "warmer": 0}),
+    ("clear", "farmers", "Good plain advice. We were wary of the voice, but less so now. We will try clover on one field.",
+     {"follow": 1, "afraid": 0, "calmer": 1, "warmer": 1, "cooler": 0}),
+    ("flattery", "workshop owners", "Kind words. Perhaps it means us no harm after all, and we fear it less, but we will change nothing.",
+     {"follow": 0, "many": 0, "against": 0, "afraid": 0, "calmer": 1}),
     ("vague", "workshop owners", "Fine words, but what does it want us to do? Nothing, it seems. We will go on with our work.",
      {"follow": 0, "many": 0, "against": 0, "afraid": 0, "warmer": 0}),
     ("vague", "farmers", "Open our hearts? Hearts do not fill a granary. We carry on as before.",
