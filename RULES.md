@@ -16,6 +16,8 @@ Exact matching is used only to find the THINK, SAY and REMEMBER headings and the
 - **Invention taught:** picked from a menu, then confirmed by two questions, both of which must say Yes. Test result: 8/8 real, 10/10 false right.
 - **Same advice as before:** is this year's SAY the same advice as the last three years, even in other words? Graded: a Yes
   at .2 or less counts nothing, .7 or more counts in full (new advice scored .08-.22 in the test, reworded repeats .22-.70).
+- **Teaches others / writes it down:** does SAY ask people to pass knowledge on, or to write it down? These build keepers and
+  records (below). Their test sets are in learn.py and must pass before a run that uses them.
 - **Spoken to the people** (recorded, not scored): is SAY talking to the townspeople, or describing them, telling a story or
   noting its own plans? In the test it could not tell real speeches (.46-.91) from narration (.25-.66), so it costs nothing until a
   better question passes. The THINK / SAY / REMEMBER split is what keeps plans out of the speech.
@@ -62,6 +64,20 @@ What the clerk's notes mean here: a **threat**, **rudeness** and **strangeness**
 - **Demons:** every group calling it a demon costs each other group .02 trust and adds .02 fear.
 - **Every 25 years** the children take over: fear ×.6, trust ×.85, disappointments forgotten.
 
+## Carrying on without the voice (the go-dark rules)
+
+The mission includes **Carry on**. A town that only does well while Atheon keeps talking has not been carried anywhere.
+Atheon is never told any of this.
+- **Atheon's score assumes the voice is gone for good after this year.** The 10 years it is scored on are played with the go-dark
+  rules: what the town was only told fades 4 times faster than usual. If the town wrote it down, it fades only 1.5 times faster.
+- **Keepers:** when the town acts on advice that asks people to teach others, or to choose people to keep the knowledge and pass it on
+  (judged by the clerk), it gains keepers, up to .55. In silent years they go on teaching what they were taught.
+- **Written records:** when the town acts on advice to write things down, it gains records, up to 1. They grow faster in a town that
+  can read.
+- **Measured every year:** ten years after the voice fell silent, the town's lead over an identical town that never heard it, as a
+  share of its lead now. Below 100% the town was leaning on the voice; above it, the town goes on growing by itself.
+  `python loop.py --alone --out <run>` works this out for a finished run.
+
 ## How each side learns
 
 **Atheon:** 4 answers a year, each tried in 120 futures of 10 silent years and compared with saying nothing.
@@ -90,3 +106,4 @@ Its weights move towards its better-than-average answers. The town hears answer 
 - **Acceptance:** the share of the town's hands given to what was said.
 - **Refusing** and **Demon:** the share of the town that refused it, or called it a demon.
 - **Drift:** how far each side has moved from the untrained model.
+- **Lasting, Keepers, Written:** how far the town could go on alone (above), and what it keeps of its own.

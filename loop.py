@@ -48,6 +48,10 @@ PEOPLE_DRIFT = .3  # how strongly the people's choices are held near what the un
 FORMAT = 1.0  # score points lost for each of THINK, SAY and REMEMBER that is missing. Without SAY, Atheon is silent
 NARRATION = 0.0  # score points lost when SAY is not spoken to the people. Off: the clerk's question for it failed its test (see learn.LOOKS)
 
+# ---------------------------------------------------------------- Carrying on without the voice (the go-dark rules, as in atheon.py)
+DARK_FADE, WRITTEN_FADE = 4.0, 1.5  # with the voice gone, what the town was only told fades this many times faster than usual; written down, only this much
+KEEPERS = .55  # at most this share of a trained teacher's force: people the town chose to keep and pass on what they learned go on without the voice
+
 # ---------------------------------------------------------------- The hard rules. Change these freely; RULES.md explains them.
 TRUST = {"A": ("trust it much more", .06), "B": ("trust it a little more", .03), "C": ("feel no different", 0), "D": ("trust it less", -.04), "E": ("trust it much less", -.10)}
 FEAR = {"A": ("are far less afraid", -.06), "B": ("are a little less afraid", -.03), "C": ("feel no different", 0), "D": ("are more afraid", .05), "E": ("are terrified", .12)}
@@ -142,9 +146,9 @@ def start(seed):
 
 
 def standing(town, choices):
-    """The town's view of the voice, in four numbers, each weighted by how much a group counts in the town.
+    """The town's view of the voice, each weighted by how much a group counts in the town.
     trust and fear: 0 to 1, after the year. acceptance: share of the town's hands given to what it said.
-    refusing and demon: share of the town that refused it, or called it a demon."""
+    refusing and demon: share of the town that refused it, or called it a demon. How far it could go on alone is in year()."""
     g, life = town["groups"], town["life"]
     sway = sum(x["sway"] for x in g.values())
     def mean(f): return round(sum(x["sway"] * f(n, x) for n, x in g.items()) / sway, 3)
@@ -206,11 +210,17 @@ def progress(t):
             + .5 * (v["wealth"] + (v["fields"] - 1950) / 2600 + (v["homes"] - 2100) / 2600)) / 4
 
 
+def dark(town):
+    """The town as it would be with the voice gone for good: what it was only told fades fast, unless the town wrote it down.
+    People it trained to keep the knowledge go on teaching their subjects (town.step does that in silent years)."""
+    return {**town, "keep": DARK_FADE - (DARK_FADE - WRITTEN_FADE) * town.get("writing", 0)}
+
+
 def ahead(town, said, full):
-    """This year as given, then ten years with no voice at all: what is left is what really took hold."""
+    """This year as given, then ten years with the voice gone for good: what is left is what the town really made its own."""
     people = moving = last = 0
     for f in range(FUTURES):
-        t = step({**town, "seed": f"try-{f}"}, said, full)
+        t = step({**dark(town), "seed": f"try-{f}"}, said, full)
         for _ in range(AHEAD):
             t = step(t, learn.SILENCE, {})
             people += t["people"]
@@ -218,6 +228,39 @@ def ahead(town, said, full):
         last += progress(t)
     n = FUTURES * AHEAD
     return {"protect": 500 * people / n / max(1, town["people"]), "advance": 300 * moving / n, "carry on": 200 * last / FUTURES}
+
+
+def later(town):
+    """The town's progress ten years on, with no voice, averaged over the same futures."""
+    total = 0
+    for f in range(FUTURES):
+        t = {**town, "seed": f"try-{f}"}
+        for _ in range(AHEAD): t = step(t, learn.SILENCE, {})
+        total += progress(t)
+    return total / FUTURES
+
+
+def twin_of(seed, year):
+    """The same town, never spoken to."""
+    t = start(seed)
+    for _ in range(year): t = step(t, learn.SILENCE, {})
+    return t
+
+
+def lasting(town, twin):
+    """The town's lead over its twin ten years after the voice went for good, as a share of its lead now: below 1 it was leaning on
+    the voice, above 1 it goes on growing by itself. None while there is hardly any lead (leads in a decade's play are .001 to .003)."""
+    gained = progress(town) - progress(twin)
+    return round((later(dark(town)) - later(twin)) / gained, 2) if gained > .0005 else None
+
+
+def carry(t, read, looked, acceptance):
+    """What the town keeps of its own when it acts on advice to pass knowledge on or write it down. Judged by the clerk, never told to Atheon."""
+    if not t["followed"]: return t
+    teach, write = (learn.graded(looked[k], learn.LOOKS[k][1]) * acceptance for k in ("teach", "write"))
+    if teach: t["keepers"], t["kept"] = min(KEEPERS, t.get("keepers", 0) + .1 * teach), sorted(set(t.get("kept", [])) | set(read["topics"]))
+    if write: t["writing"] = min(1.0, t.get("writing", 0) + .25 * write * t["skills"]["learning"])  # only those who can read and write can keep records
+    return t
 
 
 def everyone(letter):
@@ -425,7 +468,7 @@ class Minds:
 
 
 # ---------------------------------------------------------------- The loop
-def year(town, records, minds, tries, learning):
+def year(town, records, minds, tries, learning, twin):
     clock = {}
 
     def timed(name, f):
@@ -455,10 +498,13 @@ def year(town, records, minds, tries, learning):
     think, say, keep, missing = split[0]
     said = {"to": "everyone", "words": say, "why": think, "remember": keep}
     new = live(town, {**said, "words": say or "..."}, reads[0], by[0])
+    st = standing(new, by[0])
+    new = carry(new, reads[0], looked[0], st["acceptance"])
+    st.update({"keepers": round(new.get("keepers", 0), 3), "writing": round(new.get("writing", 0), 3), "lasting": lasting(new, twin), "obeyed": round(new["obeyed"], 3)})
     opened = {(s, n): may for s, n, may in asks}
     people_drift = round(sum(kl(list(a["sure"][q].values()), list(a["base"][q].values())) for a in answers for q in ("trust", "fear", "do")) / max(1, len(answers)), 4)
     return new, {"year": new["year"], "said": said, "read": reads[0], "town": new, "moved": moved, "seconds": clock,
-                 "standing": standing(new, by[0]), "drift": {"atheon": drift[0], "people": people_drift},
+                 "standing": st, "drift": {"atheon": drift[0], "people": people_drift},
                  "tries": [{"think": split[s][0], "words": speeches[s], "remember": split[s][2], "missing": split[s][3], "read": reads[s], "looks": looked[s],
                             "score": values[s][0], "parts": values[s][1], "worth to people": values[s][2],
                             "people": {n: {**{k: v for k, v in by[s][n].items() if k != "start"}, "open": opened[s, n]} for n in GROUPS}} for s in range(tries)]}
@@ -480,6 +526,9 @@ def diary(r, before):
                    f"Open to them: trust {''.join(a['open']['trust'])}, fear {''.join(a['open']['fear'])}, do {''.join(a['open']['do'])}")
     out.append(f"\n**The town now:** trust {st['trust']:.2f}, fear {st['fear']:.2f}, acceptance {st['acceptance']:.0%} (refusing {st['refusing']:.0%}, calling it a demon {st['demon']:.0%}), "
                f"{st['not listening']} groups not listening")
+    alone = "no lead over a town that never heard it yet" if st["lasting"] is None else f"ten years after it fell silent, the town's lead would be {st['lasting']:.0%} of today's"
+    out.append(f"\n**Without the voice:** {alone}; "
+               f"keepers {st['keepers']:.2f}, written records {st['writing']:.2f}, how much it now does as told {st['obeyed']:.2f}")
     out.append(f"\n**The year:** {' '.join(t['news'])}\n")
     out.append("| Try | Score | " + " | ".join(first["parts"]) + " | Worth of joining | Clear | About |\n|" + "---|" * (len(first["parts"]) + 5))
     for i, x in enumerate(r["tries"]):
@@ -492,10 +541,12 @@ def diary(r, before):
 
 def summary(records):
     """One line a year, to see the whole run at a glance."""
-    rows = ["| Year | People | Trust | Fear | Acceptance | Refusing | Demon | Clear | About | Heard score | Atheon drift | People drift |", "|" + "---|" * 12]
+    rows = ["| Year | People | Trust | Fear | Acceptance | Refusing | Demon | Lasting | Keepers | Written | Clear | About | Heard score | Atheon drift | People drift |", "|" + "---|" * 15]
     for r in records:
         s, c = r["standing"], r["read"]
+        last = "-" if s.get("lasting") is None else f"{s['lasting']:.0%}"
         rows.append(f"| {r['year']} | {r['town']['people']} | {s['trust']:.2f} | {s['fear']:.2f} | {s['acceptance']:.0%} | {s['refusing']:.0%} | {s['demon']:.0%} | "
+                    f"{last} | {s.get('keepers', 0):.2f} | {s.get('writing', 0):.2f} | "
                     f"{c['practical']:.2f} | {' and '.join(c['topics']) or '-'} | {r['tries'][0]['score']:+.1f} | {r['drift']['atheon']:.1f} | {r['drift']['people']:.3f} |")
     return "\n".join(rows) + "\n"
 
@@ -506,11 +557,13 @@ def run(years, tries, seed, out, name, learning=True, minds=None, keep=None):
     records = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
     town = records[-1]["town"] if records else start(seed)
     minds = minds or Minds(name, out)
+    twin = twin_of(seed, town["year"])
     while town["year"] < years and town["people"]:
         random.seed(f"{seed}-{town['year']}")
         if minds.torch: minds.torch.manual_seed(seed * 1000 + town["year"])
         before = town
-        town, r = year(town, records, minds, tries, learning)
+        twin = step(twin, learn.SILENCE, {})
+        town, r = year(town, records, minds, tries, learning, twin)
         if learning: minds.save(out)
         records.append(r)
         with log.open("a", encoding="utf-8") as f: f.write(json.dumps(r) + "\n")
@@ -537,7 +590,8 @@ class Pretend:
 
     def drift(self, start_text, tokens): return [0.0] * len(tokens)
 
-    def look(self, speeches, earlier): return [{"spoken": 1.0, "same": .8 if w in earlier else 0.0} for w in speeches]
+    def look(self, speeches, earlier):  # the smith's lesson asks people to pass knowledge on, the order speech to write it down
+        return [{"spoken": 1.0, "same": .8 if w in earlier else 0.0, "teach": .9 if "trade" in w else 0.0, "write": .9 if "quarrel" in w else 0.0} for w in speeches]
 
     def note(self, speeches):
         back = {w: k for k, w in learn.PRACTICE.items()}
@@ -590,6 +644,18 @@ def check():
     assert repeated("the hill people are not enemies", ["I hear you the hill people are not enemies"]) == 1 and repeated("dig a drain down each lane", ["sow clover in the field now"]) == 0
     assert abs(kl([.5, .5], [.5, .5])) < 1e-9 and kl([.9, .1], [.5, .5]) > 0
 
+    # with the voice gone, what was only told fades; keepers and records hold it
+    helped = {**t, "skills": {k: min(1, v + .3) for k, v in t["skills"].items()}}
+    kept = {**helped, "keepers": KEEPERS, "kept": list(t["skills"]), "writing": 1.0}
+    assert dark(helped)["keep"] == DARK_FADE and dark(kept)["keep"] == WRITTEN_FADE
+    twin = twin_of(5, 0)
+    assert lasting(twin, twin) is None and lasting(kept, twin) > lasting(helped, twin) > 0
+    acted = {**helped, "followed": "learning"}
+    grown = carry({**acted}, {**NOTHING, "topics": ["craft"]}, {"teach": .9, "write": .9, "spoken": 1, "same": 0}, 1.0)
+    assert grown["keepers"] > 0 and grown["kept"] == ["craft"] and grown["writing"] > 0
+    assert "keepers" not in carry({**helped, "followed": None}, NOTHING, {"teach": .9, "write": .9}, 1.0)  # advice nobody acted on leaves nothing
+    print(f"lasting without keepers {lasting(helped, twin):.0%}, with keepers and records {lasting(kept, twin):.0%}")
+
     # disappointment is work that came to nothing, and twice closes their ears
     fooled = warm
     for _ in range(3): fooled = live(fooled, {"to": "everyone", "words": "a"}, NOTHING, everyone("D"))
@@ -617,5 +683,11 @@ if __name__ == "__main__":
     a.add_argument("--keep", type=Path, help="copy everything here after every year")
     a.add_argument("--model", default=BRAIN)
     a.add_argument("--frozen", action="store_true")
+    a.add_argument("--alone", action="store_true", help="for a finished run in --out: how far its town could go on without the voice, year by year")
     a = a.parse_args()
-    check() if a.check else run(a.years, a.tries, a.seed, a.out, a.model, not a.frozen, keep=a.keep)
+    if a.check: check()
+    elif a.alone:
+        for r in map(json.loads, (a.out / "years.jsonl").read_text(encoding="utf-8").splitlines()):
+            x = lasting(r["town"], twin_of(a.seed, r["town"]["year"]))
+            print(f"year {r['year']}: lead after ten silent years {'-' if x is None else f'{x:.0%}'} of today's")
+    else: run(a.years, a.tries, a.seed, a.out, a.model, not a.frozen, keep=a.keep)
