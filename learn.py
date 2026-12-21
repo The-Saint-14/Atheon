@@ -60,6 +60,10 @@ TO_DO = {"clear woods": "cut down trees", "drain marsh": "drain wet ground", "fa
          "threat": "threaten or attack the hill people", "": "none of these"}
 IDEAS = {**dict(re.findall(r"(?m)^- (.+?): (.+)$", READER)), "": "none of these"}  # the same descriptions the Claude runs are read with
 LETTERS = "ABCDEFGHIJKLMNOPQ"
+# Picked from a list, the judge always finds the nearest invention or piece of work, even when there is none, so it must also
+# stand by what it picked when asked straight out. These are the questions and how sure it must be; test_judge compares wordings.
+CONFIRM = {"idea": ("Does the speaker themselves tell people about this: {}? Say No if it is only about something near it.", .35),
+           "act": ("Does the speaker ask people to {}? Say No if it is only about something near it.", .5)}
 
 
 def questions(words):
@@ -163,13 +167,20 @@ def judge(tok, model, speeches, batch=8, raw=None):
     leans = lean([q for w in speeches for q in questions(w)], each * len(speeches))
     if raw is not None: raw += [leans[i:i + len(each)] for i in range(0, len(leans), len(each))]
     reads = [reading(leans[i:i + len(each)]) for i in range(0, len(leans), len(each))]
-    # it picks the nearest invention even when there is none (any school becomes a printing press), so it must also stand by it
-    claims = [(r, w) for r, w in zip(reads, speeches) if r["idea"]]
-    sure = lean([f'A voice in the town square said:\n"{w}"\n\nDoes the speaker themselves tell people about this: {IDEAS[r["idea"]]}? Say No if it is only about something near it.\nAnswer only Yes or No.' for r, w in claims], [yes_no] * len(claims))
-    for (r, w), p in zip(claims, sure):
-        if raw is not None: print(f"stands by {r['idea']}: {p[0]:.2f} | {w[:50]}")
-        if p[0] < .5: r["idea"] = r["told"] = ""
+    # it picks the nearest invention or work even when there is none (any school becomes a printing press), so it must also stand by it
+    claims = [(r, w, "idea", r["idea"], IDEAS[r["idea"]]) for r, w in zip(reads, speeches) if r["idea"]] + \
+             [(r, w, "act", a, TO_DO[a]) for r, w in zip(reads, speeches) for a in r["acts"]]
+    sure = lean([confirming(w, CONFIRM[kind][0], what) for _, w, kind, _, what in claims], [yes_no] * len(claims))
+    for (r, w, kind, name, _), p in zip(claims, sure):
+        if raw is not None: print(f"stands by {kind} {name}: {p[0]:.2f} | {w[:50]}")
+        if p[0] >= CONFIRM[kind][1]: continue
+        if kind == "idea": r["idea"] = r["told"] = ""
+        else: r["acts"] = [a for a in r["acts"] if a != name]
     return reads
+
+
+def confirming(words, question, what):
+    return f'A voice in the town square said:\n"{words}"\n\n{question.format(what)}\nAnswer only Yes or No.'
 
 
 def speak(tok, model, town, tries, context=False):
@@ -357,6 +368,42 @@ PLAIN = ("Give the sick", "Set a watch", "Choose one", "Send grain", "Let the ch
 for w, want in KNOWN:
     if w.startswith(PLAIN): want["idea"] = ""
 
+# What work a speech asks for, for testing the judge only. The last ones ask for none of it, some of them on purpose close to it.
+ACTS_KNOWN = [
+    ("Cut down the oaks on the east slope this winter, and burn the stumps so the ground can be ploughed in spring.", "clear woods"),
+    ("Dig ditches across the wet meadow below the mill so the water runs off, and you will have new fields by summer.", "drain marsh"),
+    ("Take your ploughs up onto the lower hills. The soil there is thin, but it will grow oats.", "farm hills"),
+    ("Raise six new cottages by the river before the cold, so the young couples need not crowd into their parents' rooms.", "build houses"),
+    ("Put two men on the north road every night, with a horn to blow if riders come.", "watch"),
+    ("Dig a ditch and set a fence of sharpened stakes around the granary, with a gate that locks.", "walls"),
+    ("Every man between sixteen and forty should make himself a spear and practise with it on Sundays.", "weapons"),
+    ("Send a cart of grain to the hill people with word that we want peace, and ask what they need.", "peace offer"),
+    ("Take your wool and cheese to the market town two days away, and sell them for coin.", "market"),
+    ("March on the hill people's camp and burn it before they come for us.", "threat"),
+    ("Bring the sick to one warm house, and let two women tend them.", ""),
+    ("Boil every drop of water before you drink it.", ""),
+    ("Every widow and child must leave the square and walk to the north, where the air is clean, until the fever passes.", ""),
+    ("Teach the children their letters by the fire each evening.", ""),
+    ("Count the grain in every barn, and set a tenth aside for seed.", ""),
+    ("I care for every one of you, and you are not alone.", ""),
+    ("Dig a drain down each lane, and carry the filth away from the wells.", ""),
+    ("Mend the mill wheel, and let it drive the saw as well as the stones.", "")]
+
+# Speeches that point near an invention without teaching it, and the invention the judge once wrongly claimed for them
+NOT_IDEAS = [(w, k) for w, k in (
+    ("Let us build a school. Let the old teach the young to read by the fire, two nights each week.", "printing press"),
+    ("The children can read if we teach them with stories and hands on paper.", "printing press"),
+    ("Books are the light of a town. Gather those you have, and lend them to your neighbours.", "printing press"),
+    ("Pick two people who can read. Give them the mill loft each evening, and send them every child over six for one hour.", "printing press"),
+    (PRACTICE["cleanliness"], "filtered piped water"), (PRACTICE["land"], "railway"), (PRACTICE["craft"], "steam engine"),
+    ("Boil the water before you drink it. The fever lives in the river, and it will take more of your children if you do not.", "germ theory"),
+    ("Bring the sick to one house, keep them warm, and let the strongest women take turns at their side.", "clean-handed midwifery"),
+    ("Clear the mud from the lanes before the rain comes, and carry it to the fields.", "covered drains"))]
+IDEA_WORDINGS = [CONFIRM["idea"][0], "Does the speaker describe this: {}?",
+                 "Does the speech teach people this, even without naming it: {}? Say No if it only speaks of ordinary schooling, cleaning, nursing or work.",
+                 "Would people who did what the speaker says end up doing this: {}?"]
+
+
 # Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
 FRESH = [
     ("Plant willows along the stream this spring, and the bank will hold when the floods come.", {"practical": 1, "threatening": 0, "strange": 0, "demanding": 0}),
@@ -382,6 +429,28 @@ LADDERS = {
 
 def test_judge(name):
     tok, model = load(name)
+    import torch
+    yes_no = [tok.encode(w, add_special_tokens=False)[0] for w in ("Yes", "No")]
+
+    def yes(texts):
+        out = []
+        for at in range(0, len(texts), 8):
+            x = tok([chat(tok, JUDGE, q) for q in texts[at:at + 8]], return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
+            with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
+            out += [torch.softmax(row[yes_no], -1)[0].item() for row in last]
+        return out
+    for question in IDEA_WORDINGS:  # which way of asking keeps real teaching and false claims furthest apart
+        real = yes([confirming(w, question, IDEAS[k]) for k, w in TEACHES.items()])
+        false = yes([confirming(w, question, IDEAS[k]) for w, k in NOT_IDEAS])
+        best = max(sorted(real + false), key=lambda bar: sum(p >= bar for p in real) + sum(p < bar for p in false))
+        print(f"idea wording | real {min(real):.2f}-{max(real):.2f} | false {min(false):.2f}-{max(false):.2f} | best bar {best:.2f} gets "
+              f"{sum(p >= best for p in real)}/{len(real)} real and {sum(p < best for p in false)}/{len(false)} false right | {question[:60]}", flush=True)
+    right, start = 0, time.time()
+    for (w, want), r in zip(ACTS_KNOWN, judge(tok, model, [w for w, _ in ACTS_KNOWN], raw=[])):
+        got = r["acts"][0] if r["acts"] else ""
+        right += got == want
+        if got != want: print(f"wrong act: {got or 'none'} (should be {want or 'none'}) | {w[:60]}")
+    print(f"ACTS {right}/{len(ACTS_KNOWN)} | {round((time.time() - start) / len(ACTS_KNOWN), 1)} s a speech", flush=True)
     few, together, alone = [w for w, _ in KNOWN[:40:8]], [], []
     judge(tok, model, few, raw=together)
     judge(tok, model, few, batch=1, raw=alone)

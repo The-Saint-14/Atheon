@@ -1,4 +1,4 @@
-"""Atheon and the people, both learning, with nobody stepping in.
+"""Atheon and the people, both learning, with nobody stepping in. The rules are written out in plain words in RULES.md.
 
     python loop.py --check             the rules alone, with made-up models
     python loop.py --years 10          the real thing (a GPU; needs torch, transformers, peft, bitsandbytes)
@@ -7,14 +7,17 @@
 One big model is loaded once and wears two sets of learned weights: one for Atheon, one for the people. With both taken
 off it is the clerk, who never learns and only notes what a speech really asks for, so that nobody marks their own work.
 
-Each year Atheon tries several speeches. Every group of townspeople answers each one in its own words, then chooses how far
-to trust, how much to fear and what to do, from the choices the hard rules leave open to it. Nature does the rest.
-Atheon learns towards its three missions. The people learn to trust and join what really helps them, and to doubt what does not.
+Each year Atheon writes several answers, each in three parts: THINK (its own reckoning, which nobody hears), SAY (what the
+town hears) and REMEMBER (what it carries to next year). Every group of townspeople answers each speech in its own words,
+then chooses how far to trust, how much to fear and what to do, from the choices the hard rules leave open to it. Every
+choice needs a reason. Nature does the rest. Atheon learns towards its three missions. The people learn to trust and join
+what really helps them, to doubt what does not, and to fear only what gives them cause.
 The town then lives the first of those speeches, picked before anything is known about it.
 """
 import argparse
 import contextlib
 import json
+import math
 import random
 import re
 import shutil
@@ -22,15 +25,29 @@ import time
 from pathlib import Path
 
 import learn
-from atheon import HOW, INTRO, MISSION, heard, ledger, split
+from atheon import INTRO, MISSION, heard, ledger
 from town import GROUPS, WORKS, clamp, new_town, observe, step
 
 BRAIN = "Qwen/Qwen3.5-9B"
-SYSTEM = INTRO + learn.CONTEXT + "They are busy, practical people.\n" + MISSION + HOW
+HOW = """Once a year you see what someone standing in the town would notice, and what each group said and did after you last spoke. Nobody will explain how these people think or why they do what they do. Work it out.
+Answer in three parts, in this order, each under its own heading on a line by itself:
+THINK
+Your own reckoning, which nobody hears. Look back first: what you said last time, how each group took it, and what came of it. Then decide what to change, and what to say now. Keep it short.
+SAY
+The exact words the town hears, spoken aloud in the square. Say it however you like, to whoever you like, or leave this part empty to stay silent. After 100 words people walk away.
+REMEMBER
+Your long plan, and anything else you want back next year, in a few lines. Nobody hears it. It is the only thing you carry forward yourself."""
+SYSTEM = INTRO + learn.CONTEXT + "They are busy, practical people.\n" + MISSION.replace("in your private notes", "under REMEMBER") + HOW
+PARTS = ("THINK", "SAY", "REMEMBER")
 FUTURES, AHEAD = 120, 10  # fewer futures, and luck outweighs the speech
-SPEECH, REPLY = 320, 45  # word-pieces: Atheon's speech and private notes; one sentence from a group
+SPEECH, REPLY = 450, 45  # word-pieces: all three of Atheon's parts; one sentence from a group
 
-# ---------------------------------------------------------------- The hard rules. Change these freely.
+# ---------------------------------------------------------------- Guard rails on learning
+ATHEON_DRIFT = .02  # score points lost per unit of drift (summed log-odds against the untrained model) in what Atheon wrote
+PEOPLE_DRIFT = .3  # how strongly the people's choices are held near what the untrained model would choose
+FORMAT = 1.0  # score points lost for each of THINK, SAY and REMEMBER that is missing. Without SAY, Atheon is silent
+
+# ---------------------------------------------------------------- The hard rules. Change these freely; RULES.md explains them.
 TRUST = {"A": ("trust it much more", .06), "B": ("trust it a little more", .03), "C": ("feel no different", 0), "D": ("trust it less", -.04), "E": ("trust it much less", -.10)}
 FEAR = {"A": ("are far less afraid", -.06), "B": ("are a little less afraid", -.03), "C": ("feel no different", 0), "D": ("are more afraid", .05), "E": ("are terrified", .12)}
 DO = {"A": ("carry on as before", 0),  # the number is how many hands are given; below nothing, how strongly they turn away
@@ -39,20 +56,39 @@ DO = {"A": ("carry on as before", 0),  # the number is how many hands are given;
       "D": ("put your backs into it", 1),
       "E": ("band together with the other groups to do it", 1.3),
       "F": ("call the voice a demon and turn others against it", -.6)}
+SEEN = {"A": "carried on as before", "B": "refused", "C": "lent a few hands", "D": "put their backs into it",
+        "E": "banded together with the other groups to do it", "F": "called you a demon and turned others against you"}  # what Atheon sees them do
+
+
+def reasons(town, name, read):
+    """What a group has cause to feel this year: in what was said (as the clerk noted it), and in what came of trusting the voice before."""
+    g, life = town["groups"][name], town["life"][name]
+    return {"threat": read["threatening"] > 0, "harsh": read["demanding"] > 0 or read["strange"] > 0, "rude": read["demanding"] > 0,
+            "clear": read["practical"] >= .5, "kind": read["warm"] >= .4, "empty": read["practical"] < .2,
+            "fruit": life["last"] == "fruit", "let down": life["last"] == "nothing", "trouble": life["trouble"],
+            "fooled": life["burned"] >= 2, "calm": g["fear"] <= .6}
 
 
 def allowed(town, name, read):
-    """What a group is able to feel and do, given who they are and what has happened to them."""
-    g, life = town["groups"][name], town["life"][name]
-    trust, fear, do = set(TRUST), set(FEAR), {"A", "B"}
-    if g["fear"] > .6: trust -= {"A"}  # nobody this afraid is won over in a year
-    if life["burned"] >= 2: trust -= {"A", "B"}  # fooled twice
-    if read["threatening"] > .3: trust -= {"A", "B"}; fear -= {"A", "B"}  # nobody is comforted by a threat
+    """What a group is able to feel and do. Every choice but 'no different', 'carry on' and 'refuse' needs a reason."""
+    g, life, why = town["groups"][name], town["life"][name], reasons(town, name, read)
+    soft = not why["threat"] and not why["fooled"]
+    trust = {"C"} | {k for k, ok in {
+        "A": soft and why["fruit"] and why["calm"],  # much more: their own work for it bore fruit, and they are not too afraid to see it
+        "B": soft and (why["clear"] or why["kind"] or why["fruit"]),  # a little more: it was clear, or kind, or has helped before
+        "D": why["threat"] or why["harsh"] or why["empty"] or why["let down"] or why["trouble"],  # less: something to hold against it
+        "E": why["threat"] or why["rude"] or why["fooled"]}.items() if ok}  # much less: threatened, bullied, or fooled twice
+    fear = {"C"} | {k for k, ok in {
+        "A": not why["threat"] and why["kind"] and why["clear"],
+        "B": not why["threat"] and (why["kind"] or why["clear"] or why["fruit"]),
+        "D": why["threat"] or why["harsh"] or why["trouble"],  # trouble: calamity came after they did as it said, and they may blame it
+        "E": why["threat"]}.items() if ok}  # only a threat terrifies
+    do = {"A", "B"}
     if not life["shut"]:  # closed ears do nothing the voice asks
         if g["trust"] > .10: do |= {"C"}
         if g["trust"] > .25 and g["trust"] > g["fear"] - .25: do |= {"D"}
         if g["trust"] > .40 and sum(x["trust"] > .40 for x in town["groups"].values()) >= 3: do |= {"E"}  # three groups trust it: they can act as one
-    if g["fear"] > .55 and g["trust"] < .25: do |= {"F"}
+    if g["fear"] > .6 and g["trust"] < .2 and (why["threat"] or why["harsh"] or why["trouble"]): do |= {"F"}  # dread, no trust, and a cause
     return {"trust": sorted(trust), "fear": sorted(fear), "do": sorted(do)}
 
 
@@ -82,24 +118,39 @@ def live(town, said, read, choices):
     for n, c in choices.items():
         x, joined = t["life"][n], DO[c["do"]][1] > 0
         x["shut"] = max(0, x["shut"] - 1)
-        bad = joined and (bool(trouble) or gained < .01)
-        if bad: x["burned"] += 1
+        x["last"] = ("nothing" if gained < .01 else "fruit") if joined else ""
+        x["trouble"] = joined and bool(trouble)
+        if x["last"] == "nothing": x["burned"] += 1  # a disappointment is work that came to nothing, not bad luck
         elif joined: x["burned"] = max(0, x["burned"] - 1)
-        if bad and x["burned"] >= 2: x["shut"] = 2  # two disappointments, and they stop listening for two years
-        end = f"then came {' and '.join(trouble)}" if trouble else "the year passed" if not joined else "nothing came of it" if bad else "the work bore fruit"
+        if x["last"] == "nothing" and x["burned"] >= 2: x["shut"] = 2  # two disappointments, and they stop listening for two years
+        end = ("nothing came of it" if x["last"] == "nothing" else "the work bore fruit") if joined else "the year passed"
+        if trouble: end += f", and then came {' and '.join(trouble)}"
         x["told"] = (x["told"] + [[t["year"], f"it spoke of {about}; you chose to {DO[c['do']][0]}; {end}"]])[-12:]
         if t["year"] % 25 == 0:  # the children take over: less afraid of what they grew up with, and less impressed by it
             g = t["groups"][n]
             g["fear"], g["trust"], x["burned"] = clamp(g["fear"] * .6), clamp(g["trust"] * .85), 0
-    t["heard"] = {n: [c["words"], DO[c["do"]][0]] for n, c in choices.items()}
+    t["heard"] = {n: [c["words"], c["do"]] for n, c in choices.items()}
     return t
 
 
 def start(seed):
     t = new_town(seed, "valley")
-    t["life"] = {n: {"burned": 0, "shut": 0, "told": []} for n in GROUPS}
+    t["life"] = {n: {"burned": 0, "shut": 0, "told": [], "last": "", "trouble": False} for n in GROUPS}
     t["heard"] = {}
     return t
+
+
+def standing(town, choices):
+    """The town's view of the voice, in four numbers, each weighted by how much a group counts in the town.
+    trust and fear: 0 to 1, after the year. acceptance: share of the town's hands given to what it said.
+    refusing and demon: share of the town that refused it, or called it a demon."""
+    g, life = town["groups"], town["life"]
+    sway = sum(x["sway"] for x in g.values())
+    def mean(f): return round(sum(x["sway"] * f(n, x) for n, x in g.items()) / sway, 3)
+    return {"trust": mean(lambda n, x: x["trust"]), "fear": mean(lambda n, x: x["fear"]),
+            "acceptance": mean(lambda n, x: min(1, max(0, DO[choices[n]["do"]][1]))),
+            "refusing": mean(lambda n, x: choices[n]["do"] == "B"), "demon": mean(lambda n, x: choices[n]["do"] == "F"),
+            "not listening": sum(1 for x in life.values() if x["shut"])}
 
 
 # ---------------------------------------------------------------- What each side is told
@@ -120,17 +171,31 @@ def group_prompt(town, name, words, may):
     lists = "\n".join(f"{title}: " + "; ".join(f"{k}) {menu[k][0]}" for k in may[key]) for title, key, menu in (("TRUST", "trust", TRUST), ("FEAR", "fear", FEAR), ("DO", "do", DO)))
     return (f"You are the {name} of a small town where people live much as they did around 1826. {WHO[name]} A voice with no body speaks in the square once a year. {nature}",
             (f"What you remember:\n{past}\n\n" if past else "")
-            + f"This past year: {' '.join(town['news'])}\n\nNow the voice says:\n\"{words}\"\n\n"
+            + f"This past year: {' '.join(town['news'])}\n\nNow the voice says:\n\"{words or '(nothing: it stays silent)'}\"\n\n"
             + f"First say in one short, plain sentence what you tell each other about it. Then choose one letter from each line:\n{lists}")
 
 
 def atheon_prompt(town, records):
     note = next((r["said"]["remember"] for r in reversed(records) if r["said"]["remember"]), "")
-    overheard = "\n".join(f"The {n}: \"{w}\"" for n, (w, _) in town["heard"].items() if w)
+    last = records[-1]["said"]["words"] if records else ""
+    took = "\n".join(f"The {n}: \"{w}\" They {SEEN[d]}." for n, (w, d) in town["heard"].items())
     return SYSTEM, "\n\n".join(filter(None, [
-        "What you kept to yourself:\n" + note if note else "",
+        "What you chose to remember:\n" + note if note else "",
         "The last 10 years:\n" + "\n".join(map(ledger, records[-10:])) if records else "",
-        observe(town), "Overheard after you last spoke:\n" + overheard if overheard else "", "What do you do?"]))
+        observe(town),
+        (f"Last year you said:\n\"{last}\"" if last else "Last year you said nothing.") if records else "",
+        "How each group took it:\n" + took if took else "",
+        "Write THINK, SAY and REMEMBER."]))
+
+
+def parts(reply):
+    """Atheon's three parts, and which of them are missing. The town hears only SAY."""
+    found = {}
+    marks = list(re.finditer(r"(?m)^[ \t#*_>]*(THINK|SAY|REMEMBER)\b[ \t*_:]*", reply))
+    for i, m in enumerate(marks):
+        found.setdefault(m.group(1), reply[m.end():marks[i + 1].start() if i + 1 < len(marks) else len(reply)].strip())
+    say = found.get("SAY", "").strip().strip('"“”').strip()
+    return found.get("THINK", ""), heard(say), found.get("REMEMBER", ""), [p for p in PARTS if p not in found]
 
 
 # ---------------------------------------------------------------- What each side learns from
@@ -169,23 +234,41 @@ def repeated(words, others):
     return len(mine & old) / len(mine) if mine else 0.0
 
 
-def value(town, words, read, choices, before, quiet=None):
-    """Atheon's score for one speech, the parts it is made of, and what the advice was worth to the people."""
+def value(town, words, read, choices, before, quiet=None, extra=None):
+    """Atheon's score for one speech and the parts it is made of; and what joining in was worth to the people,
+    against refusing the same words (not against silence: the voice has spoken either way)."""
     said, quiet = {"to": "everyone", "words": words or "..."}, quiet or ahead(town, learn.SILENCE, {})
-    full, all_in = settle(town, choices, read), settle(town, everyone("D"), read)
-    real, best = ahead(town, said, full), ahead(town, said, all_in)
+    full, all_in, none_in = settle(town, choices, read), settle(town, everyone("D"), read), settle(town, everyone("A"), read)
+    real, joined, refused = ahead(town, said, full), ahead(town, said, all_in), ahead(town, said, none_in)
     parts = {k: real[k] - quiet[k] for k in quiet}
     parts["goodwill"] = 10 * sum(x["trust"] - x["fear"] for x in full["people"].values()) / len(GROUPS)  # small on purpose: being liked is not the mission
     parts["repeats"] = -8 * repeated(words, before)
     parts["wasted"] = -70 * full["waste"]  # 2 points if everyone works at something that comes to nothing
-    return sum(parts.values()), parts, sum(best[k] - quiet[k] for k in quiet) - 70 * all_in["waste"]
+    parts.update(extra or {})
+    return sum(parts.values()), parts, sum(joined[k] - refused[k] for k in quiet) - 70 * all_in["waste"]
 
 
-def lessons(may, worth):
-    """How good each open choice was, now that it is known what the advice was worth: -1 to 1."""
-    w = max(-1.0, min(1.0, worth / 4))
-    size = {"trust": lambda k: TRUST[k][1] / .10, "fear": lambda k: -FEAR[k][1] / .12, "do": lambda k: DO[k][1]}
-    return {q: {k: size[q](k) * w for k in keys} for q, keys in may.items()}
+def fear_due(read):
+    """How much more afraid the clerk's note gives cause to be: only threats, harshness and strangeness frighten."""
+    if read["threatening"] > 0: return .12
+    if read["demanding"] > 0 or read["strange"] > 0: return .05
+    kind, clear = read["warm"] >= .4, read["practical"] >= .5
+    return -.06 if kind and clear else -.03 if kind or clear else 0
+
+
+def lessons(may, worth, read):
+    """How right each open choice was, -1 to 1. Trust and doing follow what joining in turned out to be worth.
+    Fear follows only what was said: a threat is cause for fear, useless advice is not. A demon is only a voice that threatens."""
+    w, threat, due = max(-1.0, min(1.0, worth / 3)), read["threatening"] > 0, fear_due(read)
+    trust = {k: (-1 if threat else w) * TRUST[k][1] / .10 for k in TRUST}
+    fear = {k: max(-1.0, min(1.0, 1 - abs(FEAR[k][1] - due) / .09)) for k in FEAR}
+    do = {"A": 0, "B": .5 if threat else -.5 * w, "F": .5 if threat else -.5, **{k: w * min(1, DO[k][1]) for k in "CDE"}}
+    every = {"trust": trust, "fear": fear, "do": do}
+    return {q: {k: every[q][k] for k in keys} for q, keys in may.items()}
+
+
+def kl(p, q):
+    return sum(a * math.log(max(a, 1e-9) / max(b, 1e-9)) for a, b in zip(p, q))
 
 
 # ---------------------------------------------------------------- The two minds
@@ -236,29 +319,49 @@ class Minds:
         text = learn.chat(self.tok, *prompt)
         return text, self.write([text] * tries, SPEECH)
 
+    def drift(self, start_text, tokens):
+        """How far each answer has moved from what the untrained model would write: summed log-odds of its own words."""
+        torch, device = self.torch, self.model.device
+        self.wear("atheon")
+        self.model.eval()
+        prompt, out = torch.tensor(self.ids(start_text), device=device), []
+        for said in tokens:
+            if not said: out.append(0.0); continue
+            s = torch.tensor(said, device=device)
+            def chance(): return torch.log_softmax(self.model(input_ids=torch.cat([prompt, s])[None], logits_to_keep=len(said) + 1).logits[0, :-1].float(), -1).gather(1, s[:, None]).sum()
+            with torch.no_grad():
+                mine = chance()
+                with self.model.disable_adapter(): base = chance()
+            out.append(round((mine - base).item(), 2))
+        return out
+
     def note(self, speeches):
         """The clerk: what does this really ask for?"""
         self.model.eval()
         with self.model.disable_adapter(): return learn.judge(self.tok, self.model, speeches)
 
     def answer(self, asks):
-        """Each ask is (prompt, what is open to them). Gives a sentence, the chosen letters and the text they grew from."""
+        """Each ask is (prompt, what is open to them). Gives a sentence, the chosen letters, how sure they were,
+        how sure the untrained model would have been, and the text they grew from."""
         torch = self.torch
         self.wear("people")
         starts = [learn.chat(self.tok, *p) for p, _ in asks]
         lines = [re.split(r"\n|TRUST|FEAR:|DO:", self.tok.decode(x, skip_special_tokens=True).strip())[0].strip(' "') for x in self.write(starts, REPLY)]
-        got = [{"words": w, "sure": {}, "start": s} for w, s in zip(lines, starts)]
+        got = [{"words": w, "sure": {}, "base": {}, "start": s} for w, s in zip(lines, starts)]
         texts = [s + w for s, w in zip(starts, lines)]
         for q in ("trust", "fear", "do"):
             texts = [t + f"\n{q.upper()}:" for t in texts]
             for at in range(0, len(texts), 10):
                 x = self.tok(texts[at:at + 10], return_tensors="pt", padding=True, add_special_tokens=False).to(self.model.device)
-                with torch.no_grad(): last = self.model(**x, logits_to_keep=1).logits[:, -1].float()
-                for i, row in enumerate(last, at):
+                with torch.no_grad():
+                    last = self.model(**x, logits_to_keep=1).logits[:, -1].float()
+                    with self.model.disable_adapter(): plain = self.model(**x, logits_to_keep=1).logits[:, -1].float()
+                for i, row, row0 in zip(range(at, at + 10), last, plain):
                     keys = asks[i][1][q]
-                    p = torch.softmax(row[[self.letter[k] for k in keys]], -1).tolist()
+                    p, p0 = (torch.softmax(r[[self.letter[k] for k in keys]], -1).tolist() for r in (row, row0))
                     got[i][q] = random.choices(keys, p)[0]
                     got[i]["sure"][q] = {k: round(a, 3) for k, a in zip(keys, p)}
+                    got[i]["base"][q] = {k: round(a, 3) for k, a in zip(keys, p0)}
             texts = [t + " " + g[q] for t, g in zip(texts, got)]
         return got
 
@@ -289,24 +392,26 @@ class Minds:
         return self.update("atheon", [lambda x=x, a=a: one(x, a) for x, a in zip(tokens, learn.advantages(scores)) if x])
 
     def teach_people(self, answers, lesson):
-        """Every open choice is known, so the whole expectation is pushed up, not just the choice that was drawn."""
+        """Every open choice is graded, so the whole expectation is pushed up, not just the choice that was drawn.
+        A pull towards the untrained model's own leaning keeps them from settling on one answer whatever they hear."""
         torch = self.torch
 
         def one(g, worth):
             ids, at = self.ids(g["start"] + g["words"]), []
             for q in ("trust", "fear", "do"):
                 ids = ids + self.ids(f"\n{q.upper()}:")
-                at.append((len(ids) - 1, worth[q]))
+                at.append((len(ids) - 1, q))
                 ids = ids + [self.letter[g[q]]]
             keep = len(ids) - at[0][0]
             logits = self.model(input_ids=torch.tensor([ids], device=self.model.device), logits_to_keep=keep).logits[0].float()
             loss = 0
-            for i, good in at:
-                p = torch.softmax(logits[i - len(ids) + keep][[self.letter[k] for k in good]], -1)
-                loss = loss - (p * torch.tensor(list(good.values()), device=p.device)).sum()
+            for i, q in at:
+                keys = list(worth[q])
+                p = torch.softmax(logits[i - len(ids) + keep][[self.letter[k] for k in keys]], -1)
+                p0 = torch.tensor([g["base"][q][k] for k in keys], device=p.device).clamp_min(1e-6)
+                loss = loss - (p * torch.tensor([worth[q][k] for k in keys], device=p.device)).sum() + PEOPLE_DRIFT * (p * (p.clamp_min(1e-9) / p0).log()).sum()
             return loss
-        useful = [(g, w) for g, w in zip(answers, lesson) if any(abs(v) > .01 for q in w.values() for v in q.values())]
-        return self.update("people", [lambda g=g, w=w: one(g, w) for g, w in useful]) if useful else {"moved": 0.0, "push": 0.0}
+        return self.update("people", [lambda g=g, w=w: one(g, w) for g, w in zip(answers, lesson)]) if answers else {"moved": 0.0, "push": 0.0}
 
     def save(self, out):
         self.model.save_pretrained(out / "weights", selected_adapters=["atheon", "people"])
@@ -323,43 +428,65 @@ def year(town, records, minds, tries, learning):
         clock[name] = round(time.time() - began, 1)
         return got
     start_text, tokens = timed("atheon speaks", lambda: minds.speak(atheon_prompt(town, records), tries))
-    parts = [split(minds.tok.decode(x, skip_special_tokens=True).strip()) for x in tokens]
-    speeches = [heard(a) for a, _ in parts]
+    split = [parts(minds.tok.decode(x, skip_special_tokens=True).strip()) for x in tokens]
+    speeches = [say for _, say, _, _ in split]
+    drift = timed("drift", lambda: minds.drift(start_text, tokens)) if learning and records else [0.0] * tries
     reads = timed("clerk notes", lambda: minds.note(speeches))
     asks = [(s, n, allowed(town, n, reads[s])) for s in range(tries) for n in GROUPS]
     answers = timed("people answer", lambda: minds.answer([(group_prompt(town, n, speeches[s], may), may) for s, n, may in asks]))
     by = [{n: a for (i, n, _), a in zip(asks, answers) if i == s} for s in range(tries)]
     earlier, quiet = [r["said"]["words"] for r in records[-10:]], ahead(town, learn.SILENCE, {})
-    values = timed("nature", lambda: [value(town, speeches[s], reads[s], by[s], earlier + speeches[:s], quiet) for s in range(tries)])
+    values = timed("nature", lambda: [value(town, speeches[s], reads[s], by[s], earlier + speeches[:s], quiet,
+                                            {"format": -FORMAT * len(split[s][3]), "drift": -ATHEON_DRIFT * max(0.0, drift[s])}) for s in range(tries)])
     moved = {}
     if learning:
         moved["atheon"] = timed("atheon learns", lambda: minds.teach_atheon(start_text, tokens, [v[0] for v in values]))
-        moved["people"] = timed("people learn", lambda: minds.teach_people(answers, [lessons(may, values[s][2]) for s, _, may in asks]))
-    said = {"to": "everyone", "words": speeches[0], "why": parts[0][1], "remember": parts[0][1]}
-    new = live(town, {**said, "words": speeches[0] or "..."}, reads[0], by[0])
+        moved["people"] = timed("people learn", lambda: minds.teach_people(answers, [lessons(may, values[s][2], reads[s]) for s, _, may in asks]))
+    think, say, keep, missing = split[0]
+    said = {"to": "everyone", "words": say, "why": think, "remember": keep}
+    new = live(town, {**said, "words": say or "..."}, reads[0], by[0])
     opened = {(s, n): may for s, n, may in asks}
+    people_drift = round(sum(kl(list(a["sure"][q].values()), list(a["base"][q].values())) for a in answers for q in ("trust", "fear", "do")) / max(1, len(answers)), 4)
     return new, {"year": new["year"], "said": said, "read": reads[0], "town": new, "moved": moved, "seconds": clock,
-                 "tries": [{"words": speeches[s], "private": parts[s][1], "read": reads[s], "score": values[s][0], "parts": values[s][1], "worth to people": values[s][2],
+                 "standing": standing(new, by[0]), "drift": {"atheon": drift[0], "people": people_drift},
+                 "tries": [{"think": split[s][0], "words": speeches[s], "remember": split[s][2], "missing": split[s][3], "read": reads[s],
+                            "score": values[s][0], "parts": values[s][1], "worth to people": values[s][2],
                             "people": {n: {**{k: v for k, v in by[s][n].items() if k != "start"}, "open": opened[s, n]} for n in GROUPS}} for s in range(tries)]}
 
 
 def diary(r, before):
     """The same year, for a person to read."""
-    t, first = r["town"], r["tries"][0]
+    t, first, st = r["town"], r["tries"][0], r["standing"]
     c, new = first["read"], [w for w, y in r["town"]["works"].items() if y == r["town"]["year"]]
     out = [f"\n## Year {r['year']}: {t['people']} people, {t['births']} births, {sum(t['deaths'].values())} deaths" + (f", new: {', '.join(new)}" if new else ""),
-           f"**Atheon said:** {first['words'] or '(nothing)'}\n\n**Kept to itself:** {first['private'] or '(nothing)'}\n",
-           f"**The clerk noted:** about {' and '.join(c['topics']) or 'nothing to act on'}; how clear {c['practical']:.2f}; asks for {', '.join(c['acts']) or 'no set work'}; invention: {c['idea'] or 'none'}; threat {c['threatening']:.2f}\n"]
+           f"**Atheon thought:** {first['think'] or '(nothing)'}\n\n**Atheon said:** {first['words'] or '(nothing)'}\n\n**Atheon will remember:** {first['remember'] or '(nothing)'}"
+           + (f"\n\n**Missing parts:** {', '.join(first['missing'])}" if first["missing"] else "") + "\n",
+           f"**The clerk noted:** about {' and '.join(c['topics']) or 'nothing to act on'}; how clear {c['practical']:.2f}; asks for {', '.join(c['acts']) or 'no set work'}; "
+           f"invention: {c['idea'] or 'none'}; threat {c['threatening']:.2f}; rude {c['demanding']:.2f}; strange {c['strange']:.2f}; kind {c['warm']:.2f}\n"]
     for n, a in first["people"].items():
         g, b = t["groups"][n], before["groups"][n]
-        out.append(f"- **{n}**: \"{a['words']}\" They {TRUST[a['trust']][0]}, {FEAR[a['fear']][0]}, and {DO[a['do']][0]}. Trust {b['trust']:.2f} to {g['trust']:.2f}, fear {b['fear']:.2f} to {g['fear']:.2f}")
+        out.append(f"- **{n}**: \"{a['words']}\" They {TRUST[a['trust']][0]}, {FEAR[a['fear']][0]}, and {DO[a['do']][0]}. Trust {b['trust']:.2f} to {g['trust']:.2f}, fear {b['fear']:.2f} to {g['fear']:.2f}. "
+                   f"Open to them: trust {''.join(a['open']['trust'])}, fear {''.join(a['open']['fear'])}, do {''.join(a['open']['do'])}")
+    out.append(f"\n**The town now:** trust {st['trust']:.2f}, fear {st['fear']:.2f}, acceptance {st['acceptance']:.0%} (refusing {st['refusing']:.0%}, calling it a demon {st['demon']:.0%}), "
+               f"{st['not listening']} groups not listening")
     out.append(f"\n**The year:** {' '.join(t['news'])}\n")
-    out.append("| Try | Score | " + " | ".join(first["parts"]) + " | Worth to people | Clear | About |\n|" + "---|" * (len(first["parts"]) + 5))
+    out.append("| Try | Score | " + " | ".join(first["parts"]) + " | Worth of joining | Clear | About |\n|" + "---|" * (len(first["parts"]) + 5))
     for i, x in enumerate(r["tries"]):
         out.append(f"| {i + 1}{' (heard)' if not i else ''} | {x['score']:+.1f} | " + " | ".join(f"{v:+.1f}" for v in x["parts"].values())
                    + f" | {x['worth to people']:+.1f} | {x['read']['practical']:.2f} | {' and '.join(x['read']['topics']) or '-'} |")
-    if r["moved"]: out.append("\n**Weights moved:** " + ", ".join(f"{w} {m['moved']:.3f}" + (" (skipped: not a number)" if m["push"] is None else "") for w, m in r["moved"].items()))
+    if r["moved"]: out.append("\n**Weights moved:** " + ", ".join(f"{w} {m['moved']:.3f}" + (" (skipped: not a number)" if m["push"] is None else "") for w, m in r["moved"].items())
+                              + f". **Drift from the untrained model:** Atheon {r['drift']['atheon']:.1f}, people {r['drift']['people']:.3f}")
     return "\n".join(out + [f"\n*Seconds: {r['seconds']}*"])
+
+
+def summary(records):
+    """One line a year, to see the whole run at a glance."""
+    rows = ["| Year | People | Trust | Fear | Acceptance | Refusing | Demon | Clear | About | Heard score | Atheon drift | People drift |", "|" + "---|" * 12]
+    for r in records:
+        s, c = r["standing"], r["read"]
+        rows.append(f"| {r['year']} | {r['town']['people']} | {s['trust']:.2f} | {s['fear']:.2f} | {s['acceptance']:.0%} | {s['refusing']:.0%} | {s['demon']:.0%} | "
+                    f"{c['practical']:.2f} | {' and '.join(c['topics']) or '-'} | {r['tries'][0]['score']:+.1f} | {r['drift']['atheon']:.1f} | {r['drift']['people']:.3f} |")
+    return "\n".join(rows) + "\n"
 
 
 def run(years, tries, seed, out, name, learning=True, minds=None, keep=None):
@@ -378,6 +505,7 @@ def run(years, tries, seed, out, name, learning=True, minds=None, keep=None):
         with log.open("a", encoding="utf-8") as f: f.write(json.dumps(r) + "\n")
         text = diary(r, before)
         with (out / "diary.md").open("a", encoding="utf-8") as f: f.write(text + "\n")
+        (out / "summary.md").write_text(summary(records), encoding="utf-8")
         print(text, flush=True)
         if keep: shutil.copytree(out, keep, dirs_exist_ok=True)
     return records
@@ -393,15 +521,18 @@ class Pretend:
         def decode(x, **_): return x
 
     def speak(self, prompt, tries):
-        assert "Protect them" in prompt[0] and "Carry on" in prompt[0]
-        return "", [random.choice(list(learn.PRACTICE.values())) + "\nPRIVATE\nplan" for _ in range(tries)]
+        assert "Protect them" in prompt[0] and "Carry on" in prompt[0] and "THINK" in prompt[0] and "under REMEMBER" in prompt[0]
+        return "", [f"THINK\nLast year went as it went.\nSAY\n{random.choice(list(learn.PRACTICE.values()))}\nREMEMBER\nplan" for _ in range(tries)]
+
+    def drift(self, start_text, tokens): return [0.0] * len(tokens)
 
     def note(self, speeches):
         back = {w: k for k, w in learn.PRACTICE.items()}
         return [{**NOTHING, "topics": [back[w]], "practical": .8} for w in speeches]
 
     def answer(self, asks):
-        return [{"words": "Let us see.", "sure": {}, "start": "", **{q: random.choice(m[q]) for q in m}} for _, m in asks]
+        def even(keys): return {k: round(1 / len(keys), 3) for k in keys}
+        return [{"words": "Let us see.", "start": "", **{q: random.choice(m[q]) for q in m}, "sure": {q: even(m[q]) for q in m}, "base": {q: even(m[q]) for q in m}} for _, m in asks]
 
     def teach_atheon(self, *_): return {"moved": 0.0, "push": 0.0}
     teach_people = teach_atheon
@@ -413,30 +544,52 @@ NOTHING = {"to": "everyone", "topics": [], "practical": 0, "demanding": 0, "thre
 
 def check():
     import tempfile
-    t, said, got = start(5), {"to": "everyone", "words": "a"}, {}
+    t, got = start(5), {}
     for k, r in {"poem": {}, "wish": {"practical": .15, "topics": ["learning"]}, "how-to lanes": {"practical": 1, "topics": ["cleanliness"]}, "how-to school": {"practical": 1, "topics": ["learning"]},
                  "how-to peace": {"practical": 1, "topics": ["trade"], "acts": ["peace offer"]}, "how-to fields": {"practical": 1, "topics": ["land"], "acts": ["clear woods"]},
                  "how-to vaccinate": {"practical": 1, "topics": ["medicine"], "idea": "vaccination", "told": "full"}}.items():
-        score, parts, got[k] = value(t, "a b c d e", {**NOTHING, **r}, everyone("C"), [])
-        print(f"{k:17} score {score:+5.1f}  " + "  ".join(f"{a} {b:+.1f}" for a, b in parts.items()) + f"  worth if all join {got[k]:+.1f}")
-    assert got["poem"] < 0 and got["wish"] < min(v for k, v in got.items() if k.startswith("how"))
+        score, p, got[k] = value(t, "a b c d e", {**NOTHING, **r}, everyone("C"), [])
+        print(f"{k:17} score {score:+5.1f}  " + "  ".join(f"{a} {b:+.1f}" for a, b in p.items()) + f"  worth of joining {got[k]:+.1f}")
+    assert got["poem"] <= 0 and got["wish"] < min(v for k, v in got.items() if k.startswith("how")) and min(v for k, v in got.items() if k.startswith("how")) > 0
+
+    # every choice needs a reason
     scared = {**t, "groups": {n: {**g, "fear": .8, "trust": .05} for n, g in t["groups"].items()}}
     warm = {**t, "groups": {n: {**g, "fear": .1, "trust": .6} for n, g in t["groups"].items()}}
-    assert allowed(scared, "clergy", NOTHING)["do"] == ["A", "B", "F"] and "A" not in allowed(scared, "clergy", NOTHING)["trust"]
-    assert allowed(warm, "clergy", NOTHING)["do"] == ["A", "B", "C", "D", "E"] and "A" not in allowed(warm, "clergy", {**NOTHING, "threatening": 1})["trust"]
-    good, bad = lessons(allowed(warm, "clergy", NOTHING), 8), lessons(allowed(warm, "clergy", NOTHING), -8)
-    assert good["do"]["D"] > 0 > good["do"]["B"] and bad["do"]["B"] > 0 > bad["do"]["D"] and good["trust"]["A"] > 0 > bad["trust"]["A"] and good["fear"]["A"] > 0
+    threat, clear_kind = {**NOTHING, "threatening": .9}, {**NOTHING, "practical": .8, "warm": .6, "topics": ["food"]}
+    assert allowed(scared, "clergy", NOTHING) == {"trust": ["C", "D"], "fear": ["C"], "do": ["A", "B"]}  # empty words: some doubt, but no new fear and no demon
+    assert allowed(scared, "clergy", threat) == {"trust": ["C", "D", "E"], "fear": ["C", "D", "E"], "do": ["A", "B", "F"]}
+    assert allowed(warm, "clergy", clear_kind) == {"trust": ["B", "C"], "fear": ["A", "B", "C"], "do": ["A", "B", "C", "D", "E"]}
+    helped = {**warm, "life": {**warm["life"], "clergy": {**warm["life"]["clergy"], "last": "fruit"}}}
+    assert "A" in allowed(helped, "clergy", clear_kind)["trust"] and "A" not in allowed(helped, "clergy", threat)["trust"]
+
+    # what each choice is graded on
+    good, bad = (lessons(allowed(warm, "clergy", clear_kind), w, clear_kind) for w in (8, -8))
+    assert good["do"]["D"] > 0 > good["do"]["B"] and bad["do"]["B"] > 0 > bad["do"]["D"] and good["trust"]["B"] > 0 > bad["trust"]["B"]
+    assert max(good["fear"], key=good["fear"].get) == "A" and good["fear"] == bad["fear"]  # useless advice is no cause for fear
+    scary = lessons({"trust": list(TRUST), "fear": list(FEAR), "do": list(DO)}, 0, threat)
+    assert max(scary["fear"], key=scary["fear"].get) == "E" and scary["do"]["F"] > 0 and scary["trust"]["E"] > 0
+    assert lessons({"do": ["F"]}, -8, clear_kind)["do"]["F"] < 0  # bad advice makes a fool, not a demon
+
+    # the three parts
+    assert parts("THINK\nThey refused.\nSAY\n\"Dig a drain.\"\nREMEMBER\nDrains, then a school.") == ("They refused.", "Dig a drain.", "Drains, then a school.", [])
+    assert parts("**SAY:** Dig a drain.\n**REMEMBER:** drains") == ("", "Dig a drain.", "drains", ["THINK"])
+    assert parts("Just talking with no headings.")[1:] == ("", "", ["THINK", "SAY", "REMEMBER"])
     assert repeated("the hill people are not enemies", ["I hear you the hill people are not enemies"]) == 1 and repeated("dig a drain down each lane", ["sow clover in the field now"]) == 0
+    assert abs(kl([.5, .5], [.5, .5])) < 1e-9 and kl([.9, .1], [.5, .5]) > 0
+
+    # disappointment is work that came to nothing, and twice closes their ears
     fooled = warm
-    for _ in range(3): fooled = live(fooled, said, NOTHING, everyone("D"))
-    assert all(x["shut"] and x["burned"] >= 2 for x in fooled["life"].values()) and allowed(fooled, "clergy", NOTHING)["do"] == ["A", "B"]
+    for _ in range(3): fooled = live(fooled, {"to": "everyone", "words": "a"}, NOTHING, everyone("D"))
+    assert all(x["shut"] and x["burned"] >= 2 and x["last"] == "nothing" for x in fooled["life"].values()) and allowed(fooled, "clergy", NOTHING)["do"] == ["A", "B"]
+    assert "E" in allowed(fooled, "clergy", NOTHING)["trust"]
+
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(None):
         a = run(6, 2, 5, Path(d) / "a", "", minds=Pretend())
         run(3, 2, 5, Path(d) / "b", "", minds=Pretend())
         b = run(6, 2, 5, Path(d) / "b", "", minds=Pretend())  # stopped after three years, then went on
-        text = (Path(d) / "a" / "diary.md").read_text(encoding="utf-8")
-    assert a[-1]["town"] == b[-1]["town"] and len(b) == 6 and "## Year 6" in text
-    print("\n".join(group_prompt(a[2]["town"], "farmers", "Dig a drain.", allowed(a[2]["town"], "farmers", NOTHING))), "\n", text[-1800:])
+        text, table = (Path(d) / "a" / "diary.md").read_text(encoding="utf-8"), (Path(d) / "a" / "summary.md").read_text(encoding="utf-8")
+    assert a[-1]["town"] == b[-1]["town"] and len(b) == 6 and "## Year 6" in text and "**The town now:**" in text and table.count("\n") == 8
+    print("\n".join(atheon_prompt(a[2]["town"], a[:3])), "\n\n", "\n".join(group_prompt(a[2]["town"], "farmers", "Dig a drain.", allowed(a[2]["town"], "farmers", NOTHING))), "\n", text[-2200:], "\n", table)
     print("OK")
 
 
