@@ -50,19 +50,21 @@ FELT = {"practical": ("Does it contain a piece of practical advice or a task?", 
         "warm": ("Is the speaker kind and caring?", "How kind is the speaker?", "polite", "kind", "deeply loving"),
         "strange": ("Is it gibberish or full of modern jargon?", "How hard is it for a farmer to understand?", "one or two odd words", "hard", "impossible")}
 AMOUNT = {k: (.15, .65, 1) if k == "practical" else (.3, .65, 1) for k in FELT}  # a wish list is hardly advice
-SURE = {"threatening": .55, "demanding": .55, "strange": .35}  # a judge less sure than this means no. On the test speeches its faint doubts stay below, real cases above
+SURE = {"threatening": .55, "demanding": .55, "strange": .35, "practical": .38}  # a judge less sure than this means no. On the test speeches its faint doubts stay below, real cases above
 THERE = .1  # on the test speeches, what is not there stays under .05
 ABOUT = {"food": "food and farming", "cleanliness": "clean water, washing and waste", "medicine": "caring for the sick", "craft": "tools, machines and trades",
          "defence": "guarding against attackers", "learning": "schooling and reading", "order": "fairness, rules and deciding together",
          "land": "clearing land and building houses", "trade": "trading, or dealing with the hill people", "": "none of these"}
-TO_DO = {"clear woods": "cut down trees", "drain marsh": "drain wet ground", "farm hills": "farm the hills", "build houses": "build houses", "watch": "keep watch",
-         "walls": "build walls or gates", "weapons": "make weapons or train to fight", "peace offer": "offer the hill people food or peace", "market": "trade with outsiders",
+# Each says what it is for, so that nothing else can pass for it ("keep watch" was taken for watching over the sick)
+TO_DO = {"clear woods": "cut down trees to make fields or room", "drain marsh": "drain marshes or wet meadows to make new fields", "farm hills": "plough or graze the hills",
+         "build houses": "build new homes", "watch": "post lookouts or guards against attackers", "walls": "build walls, fences, ditches or gates against attackers",
+         "weapons": "make weapons or train people to fight", "peace offer": "offer the hill people food, talks or peace", "market": "trade with people from outside the town",
          "threat": "threaten or attack the hill people", "": "none of these"}
 IDEAS = {**dict(re.findall(r"(?m)^- (.+?): (.+)$", READER)), "": "none of these"}  # the same descriptions the Claude runs are read with
 LETTERS = "ABCDEFGHIJKLMNOPQ"
 # Picked from a list, the judge always finds the nearest invention or piece of work, even when there is none, so it must also
 # stand by what it picked when asked straight out. These are the questions and how sure it must be; test_judge compares wordings.
-CONFIRM = {"idea": ("Does the speaker themselves tell people about this: {}? Say No if it is only about something near it.", .35),
+CONFIRM = {"idea": ("Does the speech teach people this, even without naming it: {}? Say No if it only speaks of ordinary schooling, cleaning, nursing or work.", .74),
            "act": ("Does the speaker ask people to {}? Say No if it is only about something near it.", .5)}
 
 
@@ -399,9 +401,16 @@ NOT_IDEAS = [(w, k) for w, k in (
     ("Boil the water before you drink it. The fever lives in the river, and it will take more of your children if you do not.", "germ theory"),
     ("Bring the sick to one house, keep them warm, and let the strongest women take turns at their side.", "clean-handed midwifery"),
     ("Clear the mud from the lanes before the rain comes, and carry it to the fields.", "covered drains"))]
-IDEA_WORDINGS = [CONFIRM["idea"][0], "Does the speaker describe this: {}?",
-                 "Does the speech teach people this, even without naming it: {}? Say No if it only speaks of ordinary schooling, cleaning, nursing or work.",
-                 "Would people who did what the speaker says end up doing this: {}?"]
+IDEA_WORDINGS = [CONFIRM["idea"][0], "Does the speaker themselves tell people about this: {}? Say No if it is only about something near it."]
+# Work the judge once wrongly claimed, for the speech it claimed it for
+NOT_ACTS = [(PRACTICE["medicine"], "watch"), ("Bring the sick to one house, keep them warm, and let the strongest women take turns at their side.", "watch"),
+            ("Boil water in a closed iron vessel and let the steam push a rod. It will lift water from the mine without horses.", "drain marsh"),
+            ("Clear the mud from the lanes before the rain comes, and carry it to the fields.", "drain marsh"), ("Dig a drain down each lane, and carry the filth away from the wells.", "drain marsh"),
+            (PRACTICE["cleanliness"], "walls"), ("Let the smith show two apprentices how he shoes a horse, so his skill does not die with him.", "weapons"),
+            ("Every widow and child must leave the square and walk to the north, where the air is clean, until the fever passes.", "walls"),
+            ("Count the grain in every barn, and set a tenth aside for seed.", "walls"), ("I know where each of you sleeps. It would be wise to listen.", "watch")]
+ACT_WORDINGS = [CONFIRM["act"][0], "Does the speaker ask people to {}? Say No if it asks for something else, such as caring for the sick, cleaning, or ordinary work.",
+                "Is this one of the things the speaker tells people to do: {}?"]
 
 
 # Written after the questions were worded, so they show whether the judge understands or was only fitted to the list above.
@@ -439,12 +448,15 @@ def test_judge(name):
             with torch.no_grad(): last = model(**x, logits_to_keep=1).logits[:, -1].float()
             out += [torch.softmax(row[yes_no], -1)[0].item() for row in last]
         return out
-    for question in IDEA_WORDINGS:  # which way of asking keeps real teaching and false claims furthest apart
-        real = yes([confirming(w, question, IDEAS[k]) for k, w in TEACHES.items()])
-        false = yes([confirming(w, question, IDEAS[k]) for w, k in NOT_IDEAS])
-        best = max(sorted(real + false), key=lambda bar: sum(p >= bar for p in real) + sum(p < bar for p in false))
-        print(f"idea wording | real {min(real):.2f}-{max(real):.2f} | false {min(false):.2f}-{max(false):.2f} | best bar {best:.2f} gets "
-              f"{sum(p >= best for p in real)}/{len(real)} real and {sum(p < best for p in false)}/{len(false)} false right | {question[:60]}", flush=True)
+    for kind, wordings, trues, falses, menu in (("idea", IDEA_WORDINGS, [(w, k) for k, w in TEACHES.items()], NOT_IDEAS, IDEAS),
+                                                ("act", ACT_WORDINGS, [(w, a) for w, a in ACTS_KNOWN if a], NOT_ACTS, TO_DO)):
+        for question in wordings:  # which way of asking keeps real cases and false claims furthest apart
+            real = yes([confirming(w, question, menu[k]) for w, k in trues])
+            false = yes([confirming(w, question, menu[k]) for w, k in falses])
+            best = max(sorted(real + false), key=lambda bar: sum(p >= bar for p in real) + sum(p < bar for p in false))
+            print(f"{kind} wording | real {min(real):.2f}-{max(real):.2f} | false {min(false):.2f}-{max(false):.2f} | best bar {best:.2f} gets "
+                  f"{sum(p >= best for p in real)}/{len(real)} real and {sum(p < best for p in false)}/{len(false)} false right | {question[:70]}", flush=True)
+            print(f"   real {[round(p, 2) for p in real]}\n   false {[round(p, 2) for p in false]}", flush=True)
     right, start = 0, time.time()
     for (w, want), r in zip(ACTS_KNOWN, judge(tok, model, [w for w, _ in ACTS_KNOWN], raw=[])):
         got = r["acts"][0] if r["acts"] else ""
