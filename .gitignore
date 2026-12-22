@@ -2,3 +2,7 @@ node_modules/
 JForge-backup-2026-10-08/
 __pycache__/
 runs/*-dry/
+# what NVIDIA-hosted models wrote: their trial terms do not allow publishing it
+runs/judge/
+runs/learn*/
+runs/control*/

@@ -13,7 +13,7 @@ from pathlib import Path
 from claude_call import Stop
 
 URL, KEY_FILE = "https://integrate.api.nvidia.com/v1/chat/completions", Path.home() / ".nvidia_api_key"
-GAP = 60 / 35  # seconds between calls. NVIDIA does not publish the limit; users report about 40 a minute
+GAP = 60 / float(os.environ.get("NVIDIA_PER_MINUTE") or 35)  # seconds between calls; two runs at once must share it. NVIDIA does not publish the limit; users report about 40 a minute
 _lock, _next = threading.Lock(), 0.0
 
 

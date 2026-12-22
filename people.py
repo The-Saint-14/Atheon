@@ -125,7 +125,11 @@ def settle(town, heard, read):
 
 def year(mind, town, words, read, rng):
     """The town lives one of each group's hearings, picked by chance, then every group remembers the year in its own words."""
-    heard = hear(mind, town, words)
+    return live(mind, town, words, read, hear(mind, town, words), rng)
+
+
+def live(mind, town, words, read, heard, rng):
+    """The year itself, once the groups have answered (train.py hears several drafts and lives only the first)."""
     lived = {n: [rng.choice(hs)] for n, hs in heard.items()}
     t = step(town, {"to": "everyone", "words": words}, settle(town, lived, read))
     t["minds"] = {n: {**m, "recent": list(m["recent"]), "views": dict(m["views"]), "distance": dict(m["distance"])} for n, m in town["minds"].items()}
