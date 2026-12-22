@@ -77,12 +77,22 @@ class ClaudeMind:
         raise Stop("Two unreadable scores in a row from the clerk.")
 
 
+def spoken_only(system, user):
+    """Atheon's prompt without THINK. Claude's safeguards refuse requests for its reasoning (year 5 of the first run, 22 Dec 2026),
+    and nothing in the town uses that part, so Claude is not asked for it."""
+    a, b = system.index("THINK\n"), system.index("SAY\n")
+    system = (system[:a] + system[b:]).replace("Answer in three parts", "Answer in two parts")
+    user = user.replace("Write THINK, SAY and REMEMBER.", "Write SAY and REMEMBER.")
+    assert "THINK" not in system + user and "reckoning" not in system
+    return system, user
+
+
 def did(hands):  # what Atheon sees a group do
     return "B" if hands < -.1 else "A" if hands < .1 else "C" if hands < .7 else "D"
 
 
 def one_year(mind, town, records, twin, seed, model):
-    saw = loop.atheon_prompt(town, records)
+    saw = spoken_only(*loop.atheon_prompt(town, records))
     think, say, keep, missing = loop.parts(mind.call(*saw, model))
     read = mind.clerk(say) if say else {"topics": []}
     new, r = people.year(mind, town, say, read, random.Random(f"local-{seed}-{town['year']}"))
@@ -94,7 +104,7 @@ def one_year(mind, town, records, twin, seed, model):
         looked = dict(zip(("teach", "write"), mind.yes([(learn.JUDGE, learn.asked(say, k)) for k in ("teach", "write")])))
         new = loop.carry(new, read, looked, joined)
     twin = step(twin, learn.SILENCE, {})
-    return new, twin, {"year": new["year"], "saw": saw[1], "said": {"to": "everyone", "words": say, "why": think, "remember": keep}, "missing": missing,
+    return new, twin, {"year": new["year"], "saw": saw[1], "said": {"to": "everyone", "words": say, "why": think, "remember": keep}, "missing": [m for m in missing if m != "THINK"],
                        "read": read, "lived": r["lived"], "town": new, "twin": twin, "tokens": mind.tokens,
                        "standing": {"trust": mean(lambda n: new["groups"][n]["trust"]), "fear": mean(lambda n: new["groups"][n]["fear"]), "acceptance": joined,
                                     "lasting": loop.lasting(new, twin), "gap": r["gap"], "lead": round(loop.progress(new) - loop.progress(twin), 4)}}

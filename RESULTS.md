@@ -190,3 +190,20 @@ Same town, year 1, each test speech heard 3 times by each of the five groups. Me
 - Still failing: a threat raises fear only +0.028. The groups mostly answer it with defiance ("fear makes us weak"), which the master reads correctly as
   not afraid. Whether 1826 townsfolk would really answer a bodiless threat to their children with defiance needs human judgement (the questionnaire).
 - Weak questions: "less afraid" (real .31-.57, false up to .40), "think worse of it" and "turn others against it" separate only narrowly.
+
+## Phase 1: Claude Opus 5.6 as Atheon, 10 years (22 Dec 2026, `local.py`, seed 1826)
+People: Haiku 5.5. Judge: Sonnet 5.5, frozen (JUDGE.md). Not comparable with the Qwen runs, and never to be used for training.
+
+| Year 10 | With Atheon | Silent twin |
+|---|---|---|
+| People | 1,954 | 2,019 |
+| Deaths over 10 years | 704 | 646 |
+| Inventions | 1 (crop rotation) | 0 |
+| Progress score | .134 | .081 |
+
+- Trust .20 to .52, fear .63 to .36 (years 1 to 10). 57-96% of hands joined in.
+- The population loss is luck: an epidemic killed 88 in year 10 in one town only. Town and twin share one stream of random rolls, so
+  they drift apart after any extra event. `replay.py` replays the same speeches and reactions under 2,000 runs of luck: on average 33 more
+  people and 23 fewer deaths with the voice, more people in 92% of them. Reactions are held as recorded there.
+- The people agree too easily: every group joined in every year, never once refusing. This flatters Atheon.
+- A first run stopped after year 4: Claude's safeguards refused our request for its THINK part. Claude is no longer asked for it.
