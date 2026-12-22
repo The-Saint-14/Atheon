@@ -46,9 +46,9 @@ ASKS = {"follow": ("Do they say they will do at least some of what the voice ask
         "cooler": ("Do they think worse of the voice after what it said?", (.45, .6))}  # thin: false up to .44, real .41-.63
 
 
-def meaning(y):
-    """The master's graded answers in town.py's terms, on the old scales from loop.py so the world reacts as before."""
-    g = {k: learn.graded(y[k], ASKS[k][1]) for k in ASKS}
+def meaning(y, scales=None):
+    """scales: another master's own (each model leans differently). The master's graded answers in town.py's terms, on the old scales from loop.py so the world reacts as before."""
+    g = {k: learn.graded(y[k], (scales or {}).get(k, ASKS[k][1])) for k in ASKS}
     return {"trust": round(.06 * g["warmer"] - .10 * g["cooler"], 4), "fear": round(.12 * g["afraid"] - .06 * g["calmer"], 4),
             "hands": round(g["follow"] * (.4 + .6 * g["many"]) - .6 * g["against"], 4)}
 
@@ -67,10 +67,14 @@ def persona(town, name):
     g = town["groups"][name]
     proud = "humble" if g["pride"] < .5 else "proud" if g["pride"] < .8 else "very proud, and you hate to be ordered about"
     nerves = "steady" if g["nerves"] < .8 else "wary of what you do not understand" if g["nerves"] < 1.2 else "easily frightened by the strange"
+    def level(x, *words): return words[sum(x > c for c in (.15, .35, .6))]
+    # without this, no year's trust or fear reached the next: every speech met the same cool, defiant town (Kaggle trials, 21 Dec)
+    feel = (f"You {level(g['trust'], 'do not trust it', 'are unsure of it', 'have some trust in it', 'trust it deeply')}, and you "
+            f"{level(g['fear'], 'have little fear of it', 'are uneasy about it', 'are afraid of it', 'are terrified of it')}.")
     return (f"You are the {name} of a small town where people live much as they did around 1826. {WHO[name]} "
             f"You are {proud}, and {nerves}. You care most about {' and '.join(g['cares'])}. "
-            "A voice with no body speaks in the square once a year. Nobody knows what it is. "
-            "You speak for your whole group, plainly, as they would among themselves. You are not obliged to like the voice or to obey it.")
+            "A voice with no body speaks in the square once a year. Nobody knows what it is. " + feel + " "
+            "You speak for your whole group, plainly, as they would among themselves. Ordinary people, not heroes: you may like the voice or not, fear it or not, heed it or not.")
 
 
 def memory(town, name):
@@ -85,7 +89,7 @@ def react_prompt(town, name, words):
     return persona(town, name), ((f"What you remember:\n{past}\n\n" if past else "")
                                  + f"This past year: {' '.join(town['news'])}\n\n"
                                  + f"Now the voice says:\n\"{words or '(nothing: it stays silent)'}\"\n\n"
-                                 + "In at most three short, plain sentences: what do you say about it among yourselves, and what will you actually do this year?")
+                                 + "In at most three short, plain sentences: how does it leave you feeling, what do you say about it among yourselves, and what will you actually do this year?")
 
 
 def read_prompt(name, words, said, q):
@@ -104,7 +108,7 @@ def hear(mind, town, words):
     reads = [(n, i, k, read_prompt(n, words, h["words"], q)) for n in GROUPS for i, h in enumerate(out[n]) for k, (q, _) in ASKS.items()]
     for (n, i, k, _), p in zip(reads, mind.yes([r for *_, r in reads])): out[n][i].setdefault("yes", {})[k] = round(p, 3)
     for hs in out.values():
-        for h in hs: h.update(meaning(h["yes"]))
+        for h in hs: h.update(meaning(h["yes"], getattr(mind, "scales", None)))
     return out
 
 
@@ -248,10 +252,11 @@ MASTER_TESTS = [
 def test_master(mind):
     """How the master's questions separate the test answers: the Yes leaning of real and false cases, the best bar, and how many
     the current scales get right (a Yes counts as Yes once it is past the middle of its scale)."""
+    scales = {k: getattr(mind, "scales", {}).get(k, s) for k, (_, s) in ASKS.items()}
     asks = [(i, k, read_prompt(n, TRIAL[kind], said, ASKS[k][0])) for i, (kind, n, said, want) in enumerate(MASTER_TESTS) for k in want]
     got = mind.yes([q for *_, q in asks])
     right = 0
-    for k, (q, (low, full)) in ASKS.items():
+    for k, (low, full) in scales.items():
         real = sorted(round(p, 2) for (i, kk, _), p in zip(asks, got) if kk == k and MASTER_TESTS[i][3][k])
         false = sorted(round(p, 2) for (i, kk, _), p in zip(asks, got) if kk == k and not MASTER_TESTS[i][3][k])
         cuts = sorted(set(real + false))
@@ -262,7 +267,7 @@ def test_master(mind):
               f" | now {ok}/{len(real) + len(false)}")
     print(f"master right on {right}/{len(asks)}")
     for (i, k, _), p in zip(asks, got):
-        if (p >= sum(ASKS[k][1]) / 2) != bool(MASTER_TESTS[i][3][k]): print(f"  wrong: {k} {p:.2f} | {MASTER_TESTS[i][1]}: {MASTER_TESTS[i][2][:70]}")
+        if (p >= sum(scales[k]) / 2) != bool(MASTER_TESTS[i][3][k]): print(f"  wrong: {k} {p:.2f} | {MASTER_TESTS[i][1]}: {MASTER_TESTS[i][2][:70]}")
     return right, len(asks)
 
 

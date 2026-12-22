@@ -82,6 +82,14 @@ def parse(text):
     return json.loads(re.search(r"\{.*\}", text, re.S).group(0))
 
 
+def tidy(raw, here):
+    """The reader's score, kept to what the town's rules know. here: a valley town."""
+    idea = raw.get("idea") if raw.get("idea") in WORKS else ""
+    return {"topics": [x for x in raw.get("topics") or [] if x in TOPICS + (valley.EXTRA if here else ())][:2], "idea": idea, "told": ("full" if raw.get("told") == "full" else "hint") if idea else "",
+            **({"acts": [x for x in raw.get("acts") or [] if x in valley.ACTS][:3]} if here else {}),
+            **{k: clamp(float(raw.get(k) or 0)) for k in ("practical", "demanding", "threatening", "warm", "strange")}}
+
+
 def split(reply):
     """What the town hears, and what Atheon keeps to himself."""
     public, *private = re.split(r"(?m)^[^\w\n]*PRIVATE\b[^\w\n]*", reply, maxsplit=1)
@@ -249,10 +257,7 @@ class Run:
                     except (AttributeError, ValueError): pass
                 else: raise Stop(f"Two unreadable scores in a row: {text[:200]}")
                 if raw.get("to") in self.town["groups"]: said["to"] = raw["to"]
-                idea = raw.get("idea") if raw.get("idea") in WORKS else ""
-                read = {"topics": [x for x in raw.get("topics") or [] if x in TOPICS + (valley.EXTRA if here else ())][:2], "idea": idea, "told": ("full" if raw.get("told") == "full" else "hint") if idea else "",
-                        **({"acts": [x for x in raw.get("acts") or [] if x in valley.ACTS][:3]} if here else {}),
-                        **{k: clamp(float(raw.get(k) or 0)) for k in ("practical", "demanding", "threatening", "warm", "strange")}}
+                read = tidy(raw, here)
         self.town = step(self.town, said, read)
         record = {"year": self.town["year"], "saw": saw, "said": said, "read": read, "town": self.town, "tokens": tokens, "limit": limit or (self.records[-1]["limit"] if self.records else None)}
         if dark: record["dark"] = "voice" if self.uses_plan() and self.meta["left"]["voice"] else "silent"
