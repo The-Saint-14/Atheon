@@ -1,12 +1,12 @@
 """Atheon learns from people he cannot sway by changing them: his weights change, theirs never do. TRAINING.md explains the method.
 
     python train.py --check
-    python train.py --minutes 300 --out runs/learn --choose    goes on from where it stopped if the folder exists
-    python train.py --minutes 300 --out runs/learn-fixed       the same, but the size of every weight change is fixed
+    python train.py --rounds 8 --out runs/learn-rule           goes on from where it stopped if the folder exists
+    python train.py --rounds 8 --out runs/learn-chosen --choose    the same, but Atheon picks the size of every weight change
 
 Practice is in many short towns, a few years each, so trust can still be won. Every round is TOWNS towns x DRAFTS speeches, and one
-change of weights. With --choose Atheon sees how his last rounds went and picks the size of the change from STEPS.
-Every EXAM_EVERY rounds he sits an exam in towns he never practises in, with no memory, and the best weights so far are kept.
+change of weights. Its size comes from STEPS: by a rule fixed beforehand (planned), or with --choose picked by Atheon, who sees how his last rounds went.
+Every EXAM_EVERY rounds he sits an exam in towns he never practises in, with no memory, and the best weights are kept, judged by the mean of two exams in a row.
 At the end the best weights and no learned weights meet in another set of unseen towns: that is the result to believe.
 
 Atheon is Qwen with a small set of learned weights (LoRA on a 4-bit model). The people are a frozen model hosted by NVIDIA. The judge is
@@ -17,7 +17,7 @@ import argparse
 import contextlib
 import json
 import random
-import shutil
+import statistics
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,7 +37,8 @@ RATE, KEEP = 1e-4, .05  # the usual size of a change; the pull towards the untra
 SHORT = ("Then decide what to change, and what to say now. Keep it short.", "Then decide what to change, and what to say now. At most three short sentences.")  # long thinking was most of the time
 SPREAD = 4.0  # score points that count as one full lesson. Fixed, so a round of near-equal speeches teaches little
 STEPS = {"A": ("not at all", 0.0), "B": ("a little", .5), "C": ("as much as usual", 1.0), "D": ("strongly", 2.0)}  # the only sizes Atheon can pick
-EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 6, 6, 2, 8
+LUCK, DRIFTED = 2.0, .10  # score points a speech moves by luck alone (two exams of the same speeches, 23 Dec 2026); too far from the untrained model
+EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 2, 6, 2, 24
 
 
 # ---------------------------------------------------------------- The frozen people and the frozen judge
@@ -134,6 +135,14 @@ def leave_one_out(scores):
     return [max(-2.0, min(2.0, (s - (total - s) / (n - 1)) / SPREAD)) for s in scores]
 
 
+def planned(n, total, spread, far):
+    """The size by rule: gentle for the first and last quarter, usual between; one size less when the scores in a town lie no
+    further apart than luck; nothing once he has drifted too far."""
+    if far > DRIFTED: return "A"
+    letter = "B" if n <= total / 4 or n > total * 3 / 4 else "C"
+    return chr(ord(letter) - 1) if spread < LUCK else letter
+
+
 def choose(minds, rounds):
     """Atheon sees how his last rounds of practice went and picks how strongly the newest should change him. Only the sizes in STEPS exist.
     Asked with the letters in both orders, because a model leans to some letters whatever they stand for."""
@@ -141,7 +150,7 @@ def choose(minds, rounds):
                      f"overall {r['marks']['score']:+.1f} (0 is as good as silence), distance from where you began {r['far']:+.3f}" for r in rounds[-5:])
     keys, total = list(STEPS), {k: 0.0 for k in STEPS}
     prompts = [(loop.INTRO + "You have been practising how to speak to towns. After each round, what worked there becomes a small lasting change in you.",
-                f"How your practice went:\n{rows}\n\nHow strongly should the newest round change you? If it was mostly luck, or you are losing your way, a small change is wise.\n"
+                f"How your practice went:\n{rows}\n\nHow strongly should the newest round change you?\n"
                 + "\n".join(f"{l}) {STEPS[k][0]}" for l, k in zip(keys, order)) + "\nAnswer with one letter only.") for order in (keys, keys[::-1])]
     minds.wear("atheon"); minds.model.eval()
     for order, p in zip((keys, keys[::-1]), minds.lean(prompts, [len(keys)] * 2)):
@@ -207,7 +216,7 @@ def compare(a, b):
     return m, 2 * (sum((g - m) ** 2 for g in gains) / max(1, len(gains) - 1) / len(gains)) ** .5
 
 
-def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
+def practise(minds, folk, out, minutes, choosing, rounds_most):
     began, state_file, log = time.time(), out / "state.json", out / "rounds.jsonl"
     out.mkdir(parents=True, exist_ok=True)
 
@@ -219,7 +228,7 @@ def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
     if not s:
         untrained, _ = exam(minds, folk, 5000, EXAM_TOWNS, EXAM_DRAFTS, False)
         s = {"next": TOWNS, "places": [[i, i % YEARS, fresh(i), []] for i in range(TOWNS)],  # towns end in different rounds, so every round mixes years
-             "rounds": [], "untrained": untrained, "best": 0.0, "best_round": 0, "exams": []}
+             "rounds": [], "untrained": untrained, "best": None, "best_round": 0, "exams": []}
         print(f"untrained exam: {sum(untrained) / len(untrained):+.2f}  {untrained}", flush=True)
     took = 0
     while left() > 1.3 * took + 60 * minutes * .15 and len(s["rounds"]) < rounds_most:  # keep time for the final exam
@@ -236,8 +245,9 @@ def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
         def felt(k): return mean(lambda d: sum(h[k] for (h,) in d["heard"].values()) / len(GROUPS))
         marks = {"score": round(mean(lambda d: d["score"]), 3), "trust": round(felt("trust"), 4), "fear": round(felt("fear"), 4),
                  "hands": round(mean(lambda d: sum(max(0, h["hands"]) for (h,) in d["heard"].values()) / len(GROUPS)), 3), "cut": round(mean(lambda d: bool(d["missing"])), 3)}
-        row = {"round": n, "marks": marks, "far": s["rounds"][-1]["far"] if s["rounds"] else 0.0}
-        letter, leaning = choose(minds, s["rounds"] + [row]) if choosing else ("C", None)
+        spread = sum(statistics.stdev(d["score"] for d in ds) for ds in got) / len(got)
+        row = {"round": n, "marks": marks, "spread": round(spread, 2), "far": s["rounds"][-1]["far"] if s["rounds"] else 0.0}
+        letter, leaning = choose(minds, s["rounds"] + [row]) if choosing else (planned(n, rounds_most, spread, row["far"]), None)
         moved = minds.teach_round(answers, [a for ds in got for a in leave_one_out([d["score"] for d in ds])], STEPS[letter][1])
         row["step"] = letter
         if moved["far"] is not None: row["far"] = moved["far"]
@@ -249,14 +259,16 @@ def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
         took = time.time() - t0
         write({**row, "moved": moved, "leaning": leaning, "seconds": round(took), "drafts": got})
         print(f"round {n}: score {marks['score']:+.2f}, trust {marks['trust']:+.3f}, fear {marks['fear']:+.3f}, hands {marks['hands']:.0%}, cut {marks['cut']:.0%} | "
-              f"step {letter} {leaning or ''} far {row['far']:+.3f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s", flush=True)
+              f"spread {spread:.1f} step {letter} {leaning or ''} far {row['far']:+.3f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s", flush=True)
         if n % EXAM_EVERY == 0 or n == rounds_most or left() <= 1.3 * took + 60 * minutes * .15:
             marks_now, _ = exam(minds, folk, 5000, EXAM_TOWNS, EXAM_DRAFTS)
             gain, error = compare(marks_now, s["untrained"])
             s["exams"].append([n, round(gain, 3), round(error, 3)])
-            if gain > s["best"]:
-                s["best"], s["best_round"] = gain, n
-                minds.save(out / "best")
+            if len(s["exams"]) > 1:  # one lucky exam must not decide which weights are kept
+                steady = (s["exams"][-1][1] + s["exams"][-2][1]) / 2
+                if s["best"] is None or steady > s["best"]:
+                    s["best"], s["best_round"] = steady, n
+                    minds.save(out / "best")
             print(f"exam after round {n}: {gain:+.2f} against untrained (give or take {error:.2f}); best is round {s['best_round']}", flush=True)
         minds.save(out)
         state_file.write_text(json.dumps(s), encoding="utf-8")
@@ -270,7 +282,7 @@ def final(minds, folk, s, out, best):
     b, plain = exam(minds, folk, 9000, FINAL_TOWNS, EXAM_DRAFTS, False)
     gain, error = compare(a, b)
     (out / "final.json").write_text(json.dumps({"round": s["best_round"], "learned": a, "untrained": b, "gain": gain, "error": error, "learned said": words, "untrained said": plain}, indent=1), encoding="utf-8")
-    which = f"weights of round {s['best_round']}" if s["best_round"] else "newest weights (no exam beat untrained)"
+    which = f"weights of round {s['best_round']}" if s["best_round"] else "newest weights (too few exams to pick)"
     print(f"FINAL, {which}: learned {sum(a) / len(a):+.2f}, untrained {sum(b) / len(b):+.2f}, gain {gain:+.2f} give or take {error:.2f}, better in {sum(x > y for x, y in zip(a, b))} of {len(a)} towns", flush=True)
     return gain
 
@@ -331,13 +343,14 @@ def check():
     assert score(took(hands=1)) > score(took(hands=1), same=1) and score(took()) > score(took(), missing=["SAY"])
     assert leave_one_out([0, 0, 0, 4]) == [-1 / 3, -1 / 3, -1 / 3, 1] and leave_one_out([5, 5, 5, 5]) == [0] * 4
     loop.FUTURES = 4  # scores are luck from here on, which is all the plumbing needs
+    assert "".join(planned(n, 8, 9, 0) for n in range(1, 9)) == "BBCCCCBB" and planned(1, 8, 1, 0) == "A" and planned(4, 8, 1, 0) == "B" and planned(4, 8, 9, .2) == "A"
     with tempfile.TemporaryDirectory() as d:
         m, folk, out = Pretend(), people.Pretend(), Path(d)
         s = practise(m, folk, out, 60, True, 2)
         assert [r["round"] for r in s["rounds"]] == [1, 2] and s["next"] == TOWNS + 4 and len(s["exams"]) == 1, (s["next"], s["exams"])
         assert choose(m, s["rounds"])[1] == {k: .25 for k in STEPS}, "a leaning to the first letter must cancel out"
         s = practise(m, folk, out, 60, False, 4)
-        assert len(s["rounds"]) == 4 and s["rounds"][-1]["step"] == "C" and len((out / "rounds.jsonl").read_text().splitlines()) == 4, "a stopped run must go on"
+        assert len(s["rounds"]) == 4 and s["best_round"] == 4 and s["rounds"][-1]["step"] in "AB" and len((out / "rounds.jsonl").read_text().splitlines()) == 4, "a stopped run must go on"
         final(m, folk, s, out, lambda: None)
     try: import torch
     except ImportError: print("(the weight change itself was not checked: no torch here)")
@@ -349,7 +362,8 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--check", action="store_true")
     a.add_argument("--choose", action="store_true", help="Atheon picks the size of each weight change")
-    a.add_argument("--minutes", type=float, default=30)
+    a.add_argument("--rounds", type=int, default=8)
+    a.add_argument("--minutes", type=float, default=600, help="stop early enough to end within this")
     a.add_argument("--model", default="Qwen/Qwen3.5-9B")
     a.add_argument("--out", type=Path, default=Path("runs/learn"))
     x = a.parse_args()
@@ -364,5 +378,5 @@ if __name__ == "__main__":
             from peft import set_peft_model_state_dict
             from safetensors.torch import load_file
             set_peft_model_state_dict(minds.model, load_file(x.out / "best" / "weights" / "atheon" / "adapter_model.safetensors"), adapter_name="atheon")
-        try: final(minds, folk, practise(minds, folk, x.out, x.minutes, x.choose), x.out, best)
+        try: final(minds, folk, practise(minds, folk, x.out, x.minutes, x.choose, x.rounds), x.out, best)
         except Stop as why: print("STOPPED:", why, "Run the same command to go on.")
