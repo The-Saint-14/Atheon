@@ -207,3 +207,11 @@ People: Haiku 5.5. Judge: Sonnet 5.5, frozen (JUDGE.md). Not comparable with the
   people and 23 fewer deaths with the voice, more people in 92% of them. Reactions are held as recorded there.
 - The people agree too easily: every group joined in every year, never once refusing. This flatters Atheon.
 - A first run stopped after year 4: Claude's safeguards refused our request for its THINK part. Claude is no longer asked for it.
+
+## Phase 2, first try: Atheon learning from frozen NVIDIA-hosted people (22 Dec 2026, Kaggle, `train.py`, seed 1826)
+Lost before it finished: Kaggle closed the idle session and its files went with it. Seen before that: 7 learner years, 16 control years. No exam was run.
+
+- Mean score, years 1-3 and 4-7: learning -2.7 and -8.4; control -3.8 and -4.8. One town each, so luck is not ruled out, but no sign of learning.
+- Drift from the untrained model reached 55 by year 7, from one small weight change a year on 4 speeches.
+- Trust fell to about zero in both towns by year 7. The people now refuse with good reasons (blamed for their dead, they turned away).
+- Half the control's answers ran out of room before REMEMBER.
