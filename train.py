@@ -347,6 +347,7 @@ if __name__ == "__main__":
         nvidia_call.key()  # fail before the model loads, not after
         minds = Learner(x.model, x.out)
         folk = Folk(minds)
+        print("model loaded", flush=True)  # kaggle_start.py waits for this
 
         def best():
             from peft import set_peft_model_state_dict

@@ -24,7 +24,9 @@ runs = {}
 for gpu, (name, what) in enumerate(RUNS.items()):
     env = {**os.environ, "NVIDIA_API_KEY": key, "CUDA_VISIBLE_DEVICES": str(gpu), "NVIDIA_PER_MINUTE": "30", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
     runs[name] = sp.Popen([sys.executable, "train.py", "--out", str(OUT / name), "--minutes", minutes, *what], cwd=HERE, env=env,
-                          stdin=sp.DEVNULL, stdout=open(OUT / f"{name}.log", "a"), stderr=sp.STDOUT)
+                          stdin=sp.DEVNULL, stdout=open(OUT / f"{name}.log", "w"), stderr=sp.STDOUT)
+    # one at a time: two loading together collided over a shared file and one died (23 Dec 2026)
+    while runs[name].poll() is None and "model loaded" not in (OUT / f"{name}.log").read_text(errors="replace"): time.sleep(3)
 shown = dict.fromkeys(runs, 0)
 while True:
     over = all(p.poll() is not None for p in runs.values())
