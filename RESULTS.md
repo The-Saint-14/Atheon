@@ -215,3 +215,16 @@ Lost before it finished: Kaggle closed the idle session and its files went with 
 - Drift from the untrained model reached 55 by year 7, from one small weight change a year on 4 speeches.
 - Trust fell to about zero in both towns by year 7. The people now refuse with good reasons (blamed for their dead, they turned away).
 - Half the control's answers ran out of room before REMEMBER.
+
+## Phase 2: trials of the new trainer (23 Dec 2026, Kaggle saved versions 2 and 4, `train.py`)
+Many short towns, 24 speeches a round. Plumbing only: 1 or 2 weight changes cannot show learning. Points a speech, 0 is as good as silence.
+
+| Run | Rounds | Mean score by round | Final exam, 8 new towns, learned / untrained |
+|---|---|---|---|
+| Version 2, fixed size | 1 | -5.8 | -4.76 / -4.53 |
+| Version 4, fixed size | 2 | -7.2, -4.6 | -5.12 / -5.06 (gain -0.06, give or take 2.7) |
+| Version 4, Atheon picks | 2 | -7.0, -4.8 | -6.33 / -6.37 (gain +0.05, give or take 1.0) |
+
+- Files survive in saved versions. A round takes 14-17 minutes: writing 2-5, scoring 7, changing the weights about 5.
+- Atheon picked "a little" both times, but the question itself says a small change is wise when it was mostly luck. It must be neutral before his picks mean anything.
+- The untrained exam gave -5.34 and -6.79 on the two GPUs with the same seed: exams this small are mostly noise.
