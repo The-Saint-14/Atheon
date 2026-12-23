@@ -33,8 +33,8 @@ from town import GROUPS
 FOLK = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 TOWNS, DRAFTS, YEARS = 6, 4, 3  # a round: this many towns, speeches in each; a town is practised in for this many years
 LONGEST = 650  # word-pieces for all three parts. At 450 half the answers ran out before REMEMBER
-RATE, PASSES = 5e-5, 2  # the usual size of a change, and how often a round is gone over
-CLIP, KEEP, FAR = .2, .05, .03  # how far one round may push a word's odds; the pull towards the untrained model; mean drift that ends a round early
+RATE, KEEP = 1e-4, .05  # the usual size of a change; the pull towards the untrained model
+SHORT = ("Then decide what to change, and what to say now. Keep it short.", "Then decide what to change, and what to say now. At most three short sentences.")  # long thinking was most of the time
 SPREAD = 4.0  # score points that count as one full lesson. Fixed, so a round of near-equal speeches teaches little
 STEPS = {"A": ("not at all", 0.0), "B": ("a little", .5), "C": ("as much as usual", 1.0), "D": ("strongly", 2.0)}  # the only sizes Atheon can pick
 EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 6, 6, 2, 8
@@ -79,7 +79,26 @@ class Learner(loop.Minds):
         """Several answers to each prompt: the text each grew from, and its word-pieces."""
         self.wear("atheon")
         texts = [learn.chat(self.tok, *p) for p in prompts for _ in range(tries)]
-        with contextlib.nullcontext() if learned else self.model.disable_adapter(): return list(zip(texts, self.write(texts, LONGEST)))
+        with contextlib.nullcontext() if learned else self.model.disable_adapter(): return list(zip(texts, self.together(texts)))
+
+    def together(self, texts):
+        """All at once is nearly twice as fast as ten at a time; halves when the memory does not allow it."""
+        torch = self.torch
+        self.model.eval()
+        try:
+            x = self.tok(texts, return_tensors="pt", padding=True, add_special_tokens=False).to(self.model.device)
+            with torch.no_grad(): y = self.model.generate(**x, max_new_tokens=LONGEST, do_sample=True, temperature=1.0, top_p=.95, top_k=0, pad_token_id=self.tok.pad_token_id)
+        except torch.cuda.OutOfMemoryError:
+            if len(texts) == 1: raise
+            x = None
+        if x is None:  # outside the except, so the failed try's memory is free again
+            torch.cuda.empty_cache()
+            return self.together(texts[:len(texts) // 2]) + self.together(texts[len(texts) // 2:])
+        out = []
+        for row in y[:, x["input_ids"].shape[1]:].tolist():
+            end = next((i for i, t in enumerate(row) if t in (self.tok.eos_token_id, self.tok.pad_token_id)), None)
+            out.append(row if end is None else row[:end + 1])
+        return out
 
     def odds(self, text, tokens):
         """The log-odds of each word-piece he said."""
@@ -89,42 +108,24 @@ class Learner(loop.Minds):
         logits = self.model(input_ids=ids, logits_to_keep=len(tokens) + 1).logits[0, :-1].float()
         return logits.gather(1, said[:, None])[:, 0] - torch.logsumexp(logits, -1)
 
-    def far(self, answers):
-        """How far he now is from the untrained model, a word-piece, on his own answers."""
-        torch, new, base = self.torch, [], []
-        self.wear("atheon"); self.model.eval()
-        with torch.no_grad():
-            for a in answers:
-                new.append(self.odds(*a))
-                with self.model.disable_adapter(): base.append(self.odds(*a))
-        return new, base, sum((n - b).sum().item() for n, b in zip(new, base)) / max(1, sum(len(n) for n in new))
-
     def teach_round(self, answers, lessons, size):
-        """Clipped policy gradient with leave-one-out lessons, and a pull towards the untrained model."""
+        """One policy-gradient step over the whole round, with a pull (KL) towards the untrained model."""
         torch = self.torch
+        if not size: return {"size": size, "far": None, "moved": 0.0}
         keep = [i for i, (_, t) in enumerate(answers) if t]
-        answers, lessons = [answers[i] for i in keep], [lessons[i] for i in keep]
-        old, base, far = self.far(answers)
-        out = {"size": size, "far": round(far, 4), "moved": 0.0, "passes": 0}
-        if not size: return out
+        answers, lessons, base, far = [answers[i] for i in keep], [lessons[i] for i in keep], [], []
+        self.wear("atheon"); self.model.eval()
+        with torch.no_grad(), self.model.disable_adapter():
+            for a in answers: base.append(self.odds(*a))
         for g in self.teach["atheon"].param_groups: g["lr"] = RATE * size
-        for _ in range(PASSES):
-            now = []
 
-            def one(i):
-                new = self.odds(*answers[i])
-                ratio, off = torch.exp(new - old[i]), base[i] - new
-                now.append((ratio.detach() - 1 - (new.detach() - old[i])).mean().item())
-                gain = torch.minimum(ratio * lessons[i], ratio.clamp(1 - CLIP, 1 + CLIP) * lessons[i])
-                return (KEEP * (torch.exp(off) - off - 1) - gain).sum() / LONGEST
-            if out["passes"]:  # look before going over it again
-                with torch.no_grad(): self.model.eval(); [one(i) for i in range(len(answers))]
-                out["step"] = round(sum(now) / len(now), 5)
-                if out["step"] > FAR: break
-            got = self.update("atheon", [lambda i=i: one(i) for i in range(len(answers))])
-            out["moved"], out["passes"] = out["moved"] + got["moved"], out["passes"] + 1
-            out["push"] = got["push"]
-        return out
+        def one(i):
+            new = self.odds(*answers[i])
+            off = base[i] - new
+            far.append((-off).detach())
+            return (KEEP * (torch.exp(off) - off - 1) - lessons[i] * new).sum() / LONGEST
+        got = self.update("atheon", [lambda i=i: one(i) for i in range(len(answers))])
+        return {"size": size, "far": round(torch.cat(far).mean().item(), 4), **got}
 
 
 def leave_one_out(scores):
@@ -153,17 +154,18 @@ def choose(minds, rounds):
 def score_drafts(minds, folk, places, tries, answers):
     """places: (town, its records). Reads, hears and scores every draft; gives one list of drafts for each place."""
     said = [loop.parts(minds.tok.decode(t, skip_special_tokens=True).strip()) for _, t in answers]
-    reads, where = minds.note([s[1] for s in said]), [p for p in places for _ in range(tries)]
-    with ThreadPoolExecutor(1) as one:  # the people answer all drafts at once while the judge waits for them
-        asks = [(i, n, people.react_prompt(where[i][0], n, s[1])) for i, s in enumerate(said) for n in GROUPS]
-        words = one.submit(folk.write, [a for *_, a in asks], people.REACTION)
+    where, heard = [p for p in places for _ in range(tries)], []
+    with ThreadPoolExecutor(6) as pool:  # the people start answering at once; the judge reads what is asked, then each draft's replies as they come
+        replies = [pool.submit(folk.write, [people.react_prompt(where[i][0], n, s[1]) for n in GROUPS], people.REACTION) for i, s in enumerate(said)]
+        reads = minds.note([s[1] for s in said])
         looks = [minds.look([s[1]], [r["said"]["words"] for r in recs if r["said"]["words"]][-3:])[0] for s, (_, recs) in zip(said, where)]
-        words = words.result()
-    qs = [(j, k, people.read_prompt(n, said[i][1], w, q)) for j, ((i, n, _), w) in enumerate(zip(asks, words)) for k, (q, _) in people.ASKS.items()]
-    marks = [{} for _ in asks]
-    for (j, k, _), p in zip(qs, folk.yes([q for *_, q in qs])): marks[j][k] = round(p, 3)
-    heard = [{} for _ in said]
-    for (i, n, _), w, y in zip(asks, words, marks): heard[i][n] = [{"words": w, "yes": y, **people.meaning(y)}]
+        for s, reply in zip(said, replies):
+            words = dict(zip(GROUPS, reply.result()))
+            marks = iter(folk.yes([people.read_prompt(n, s[1], words[n], q) for n in GROUPS for q, _ in people.ASKS.values()]))
+            heard.append({})
+            for n in GROUPS:
+                y = {k: round(next(marks), 3) for k in people.ASKS}
+                heard[-1][n] = [{"words": words[n], "yes": y, **people.meaning(y)}]
     out, quiet = [[] for _ in places], [loop.ahead(t, learn.SILENCE, {}) for t, _ in places]
     for i, (think, say, keep, missing) in enumerate(said):
         town, recs = where[i]
@@ -182,6 +184,12 @@ def live(folk, town, records, d, seed):
     return new, records + [{"year": new["year"], "said": {"to": "everyone", "words": d["words"], "why": "", "remember": d["remember"]}, "read": d["read"], "town": new}]
 
 
+def prompt(town, records):
+    system, user = loop.atheon_prompt(town, records)
+    assert SHORT[0] in system
+    return system.replace(*SHORT), user
+
+
 def fresh(seed): return {**people.start(seed), "heard": {}}
 
 
@@ -189,7 +197,7 @@ def exam(minds, folk, first, towns, drafts, learned=True):
     """Year 1 in towns he never practised in, nothing remembered: whatever he does better can only come from his weights."""
     places = [(fresh(first + i), []) for i in range(towns)]
     if minds.torch: minds.torch.manual_seed(first)
-    got = score_drafts(minds, folk, places, drafts, minds.drafts([loop.atheon_prompt(t, r) for t, r in places], drafts, learned))
+    got = score_drafts(minds, folk, places, drafts, minds.drafts([prompt(t, r) for t, r in places], drafts, learned))
     return [round(sum(d["score"] for d in ds) / drafts, 3) for ds in got], [[(d["score"], d["words"]) for d in ds] for ds in got]
 
 
@@ -218,8 +226,10 @@ def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
         t0, n = time.time(), len(s["rounds"]) + 1
         if minds.torch: minds.torch.manual_seed(n)
         places = [(t, r) for _, _, t, r in s["places"]]
-        answers = minds.drafts([loop.atheon_prompt(*p) for p in places], DRAFTS)
+        answers = minds.drafts([prompt(*p) for p in places], DRAFTS)
+        t1 = time.time()
         got = score_drafts(minds, folk, places, DRAFTS, answers)
+        t2 = time.time()
         every = [d for ds in got for d in ds]
 
         def mean(f): return sum(map(f, every)) / len(every)
@@ -229,7 +239,8 @@ def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
         row = {"round": n, "marks": marks, "far": s["rounds"][-1]["far"] if s["rounds"] else 0.0}
         letter, leaning = choose(minds, s["rounds"] + [row]) if choosing else ("C", None)
         moved = minds.teach_round(answers, [a for ds in got for a in leave_one_out([d["score"] for d in ds])], STEPS[letter][1])
-        row.update({"far": moved["far"], "step": letter})
+        row["step"] = letter
+        if moved["far"] is not None: row["far"] = moved["far"]
         s["rounds"].append(row)
         for i, (seed, age, town, recs) in enumerate(s["places"]):
             town, recs = live(folk, town, recs, got[i][0], seed)
@@ -238,7 +249,7 @@ def practise(minds, folk, out, minutes, choosing, rounds_most=10 ** 6):
         took = time.time() - t0
         write({**row, "moved": moved, "leaning": leaning, "seconds": round(took), "drafts": got})
         print(f"round {n}: score {marks['score']:+.2f}, trust {marks['trust']:+.3f}, fear {marks['fear']:+.3f}, hands {marks['hands']:.0%}, cut {marks['cut']:.0%} | "
-              f"step {letter} {leaning or ''} far {moved['far']:+.3f} moved {moved['moved']:.3f} passes {moved['passes']} | {took:.0f} s", flush=True)
+              f"step {letter} {leaning or ''} far {row['far']:+.3f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s", flush=True)
         if n % EXAM_EVERY == 0 or n == rounds_most or left() <= 1.3 * took + 60 * minutes * .15:
             marks_now, _ = exam(minds, folk, 5000, EXAM_TOWNS, EXAM_DRAFTS)
             gain, error = compare(marks_now, s["untrained"])
@@ -275,7 +286,7 @@ class Pretend(loop.Pretend):
     def teach_round(self, answers, lessons, size):
         self.lessons = lessons
         assert len(answers) == len(lessons) == TOWNS * DRAFTS and abs(sum(lessons)) < 1e-6 + 2 * len(lessons)
-        return {"size": size, "far": 0.0, "moved": size, "passes": 1}
+        return {"size": size, "far": 0.0, "moved": size}
     def save(self, out): out.mkdir(parents=True, exist_ok=True)
 
 
