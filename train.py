@@ -129,6 +129,17 @@ class Learner(loop.Minds):
         return {"size": size, "far": round(torch.cat(far).mean().item(), 4), **got}
 
 
+def put_on(minds, folder):
+    """Load saved weights, and make sure they really are on: a quiet failure would test the untrained model against itself."""
+    from peft import set_peft_model_state_dict
+    from safetensors.torch import load_file
+    saved = load_file(folder / "weights" / "atheon" / "adapter_model.safetensors")
+    got = set_peft_model_state_dict(minds.model, saved, adapter_name="atheon")
+    want, have = (sum(x.detach().float().pow(2).sum().item() for x in xs) for xs in (saved.values(), minds.mine["atheon"]))
+    assert not got.unexpected_keys and len(saved) == len(minds.mine["atheon"]) and abs(want - have) < .01 * want, (got.unexpected_keys[:3], want, have)
+    assert any(x.abs().max() > 0 for k, x in saved.items() if "lora_B" in k), "these weights learned nothing"
+
+
 def leave_one_out(scores):
     """Each speech against the mean of the others in the same town and year, in lessons of at most 2."""
     n, total = len(scores), sum(scores)
@@ -374,9 +385,5 @@ if __name__ == "__main__":
         folk = Folk(minds)
         print("model loaded", flush=True)  # kaggle_start.py waits for this
 
-        def best():
-            from peft import set_peft_model_state_dict
-            from safetensors.torch import load_file
-            set_peft_model_state_dict(minds.model, load_file(x.out / "best" / "weights" / "atheon" / "adapter_model.safetensors"), adapter_name="atheon")
-        try: final(minds, folk, practise(minds, folk, x.out, x.minutes, x.choose, x.rounds), x.out, best)
+        try: final(minds, folk, practise(minds, folk, x.out, x.minutes, x.choose, x.rounds), x.out, lambda: put_on(minds, x.out / "best"))
         except Stop as why: print("STOPPED:", why, "Run the same command to go on.")
