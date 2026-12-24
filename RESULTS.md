@@ -243,3 +243,17 @@ Final exam: 24 new towns, 2 speeches each, year 1, no memory. Points a speech, 0
 - The practice scores favoured Atheon's picks in rounds 5-8 and the final did not: practice scores are not a guide.
 - In 16 speeches scored twice, luck alone moved a speech by about 2.2 points.
 - The learned speeches do not read clearly better. Fewer blame the people (5 of 48 against 11, by a rough word search). Still worse than silence on average.
+
+## Phase 2: the 60-town exam (24 Dec 2026, Kaggle version 6, `exam.py`)
+Weights of round 8 from version 5. 60 new towns, 4 speeches each, one shared baseline, pass mark fixed beforehand: both versions together must
+beat the untrained model by more than the give-or-take. **Answer: not shown.**
+
+| | Score | Gain | Better in |
+|---|---|---|---|
+| Untrained | -6.19 | | |
+| Rule picks the size | -5.81 | +0.38, give or take 0.65 | 33 of 60 |
+| Atheon picks the size | -5.57 | +0.62, give or take 0.65 | 38 of 60 |
+| Both together | -5.69 | **+0.50, give or take 0.56** | 38 of 60 |
+
+- A small gain is likely but not established; the +1.6 of the 24-town exam was mostly luck. Rule against Atheon's picks: -0.24 (0.68), no difference.
+- After 24 towns the gains stood at +1.2 and +0.7. Stopping there would have given a wrong yes.
