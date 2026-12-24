@@ -19,7 +19,9 @@ import json
 import math
 import random
 import statistics
+import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -71,8 +73,8 @@ def worth(town, words, read, heard, before, quiet, missing):
         return sum(real[k] - quiet[k] for k in quiet), full["waste"]
     def level(x, cap): return cap * math.tanh(x / cap)
     def mean(k): return sum(h[k] for hs in heard.values() for h in hs) / sum(map(len, heard.values()))
-    done, waste = gain({n: [{**h, "trust": 0, "fear": 0} for h in hs] for n, hs in heard.items()})
-    half, _ = gain({n: [{"trust": 0, "fear": 0, "hands": .5}] for n in heard})  # no luck of who happened to listen
+    done, waste = gain({n: [{**h, "trust": 0, "fear": 0} for h in hs] for n, hs in heard.items()}) if words else (0, 0)  # silence helps nobody, whatever the judge reads into it
+    half, _ = not words and (0, 0) or gain({n: [{"trust": 0, "fear": 0, "hands": .5}] for n in heard})  # no luck of who happened to listen
     parts = {"useful": level(done, CAPS[0]), "advice": ADVICE * level(half, CAPS[1]), "trust": TRUST * mean("trust"), "fear": -FEAR * mean("fear"),
              "threats": -THREAT * read.get("threatening", 0), "wasted": -WASTE * waste, "repeats": -REPEAT * loop.repeated(words, before), "format": -loop.FORMAT * len(missing)}
     return sum(parts.values()), parts
@@ -164,7 +166,7 @@ def planned(n, total, spread, far):
 
 def leash(pull, far):
     """The pull towards the untrained model: twice as strong after a round that ends too far away, half as strong once he is near again."""
-    return pull * 2 if far > DRIFTED else max(KEEP, pull / 2) if far < DRIFTED / 2 else pull
+    return min(64 * KEEP, pull * 2) if far > DRIFTED else max(KEEP, pull / 2) if far < DRIFTED / 2 else pull
 
 
 def choose(minds, rounds):
@@ -281,9 +283,12 @@ def practise(minds, folk, out, minutes, choosing, rounds_most, first=0, keep=.15
             if age + 1 >= YEARS or not town["people"]: seed, age, town, recs, s["next"] = s["next"], -1, fresh(s["next"]), [], s["next"] + 1
             s["places"][i] = [seed, age + 1, town, recs]
         took = time.time() - t0
+        about = Counter(x for d in every for x in d["read"].get("topics") or ["nothing"]).most_common(3)
         write({**row, "moved": moved, "leaning": leaning, "seconds": round(took), "drafts": got})
         print(f"round {n}: score {marks['score']:+.2f}, useful {marks['useful']:+.2f}, trust {marks['trust']:+.3f}, fear {marks['fear']:+.3f}, hands {marks['hands']:.0%}, cut {marks['cut']:.0%} | "
-              f"spread {spread:.1f} step {letter} {leaning or ''} far {row['far']:+.3f} pull {s['pull']:.2f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s", flush=True)
+              f"spread {spread:.1f} step {letter} {leaning or ''} far {row['far']:+.3f} pull {s['pull']:.2f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s\n"
+              f"  made of: " + ", ".join(f"{k} {mean(lambda d: d['parts'][k]):+.2f}" for k in every[0]["parts"]) + f" | about {', '.join(f'{k} {c}' for k, c in about)} | silent {sum(not d['words'] for d in every)}"
+              f" | different speeches {len({d['words'] for d in every})} of {len(every)}" + (" | WEIGHTS NOT CHANGED: the numbers blew up" if moved.get("push", 0) is None else ""), flush=True)
         if n % EXAM_EVERY == 0 or n == rounds_most or left() <= 1.3 * took + 60 * minutes * keep:
             marks_now, _ = exam(minds, folk, 5000, EXAM_TOWNS, EXAM_DRAFTS)
             gain, error = compare(marks_now, s["untrained"])
@@ -370,6 +375,7 @@ def check():
     assert score(took(hands=1, **hated), threat) < 0 and score(took(hands=1), empty) < 0, "a threat, even obeyed, and empty orders must lose to silence"
     assert score(took(hands=1)) > score(took(hands=1), before=[said])
     assert score(took()) > score(took(), missing=["SAY"])
+    assert worth(town, "", read, took(hands=1), [], quiet, [])[0] == 0, "silence must earn nothing, whatever the judge reads into it"
     assert leave_one_out([0, 0, 0, 2]) == [-1 / 3, -1 / 3, -1 / 3, 1] and leave_one_out([5, 5, 5, 5]) == [0] * 4
     assert leash(KEEP, .2) == 2 * KEEP and leash(.4, .01) == .2 and leash(KEEP, .01) == KEEP and leash(.4, .1) == .4
     loop.FUTURES = 4  # scores are luck from here on, which is all the plumbing needs
@@ -411,4 +417,4 @@ if __name__ == "__main__":
             s = practise(minds, folk, x.out, x.minutes, x.choose, x.rounds, x.first, 0 if x.no_final else .15)
             if not s["best_round"]: minds.save(x.out / "best")  # too few exams to pick: the newest weights
             if not x.no_final: final(minds, folk, s, x.out, lambda: put_on(minds, x.out / "best"))
-        except Stop as why: print("STOPPED:", why, "Run the same command to go on.")
+        except Stop as why: sys.exit(f"STOPPED: {why} Run the same command to go on.")  # not a success: kaggle_start.py starts it again

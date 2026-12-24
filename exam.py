@@ -23,9 +23,11 @@ WHO, TOWNS, DRAFTS, CHUNK, FIRST = ("untrained", "learn-a", "learn-b"), 60, 4, 6
 def half(minds, folk, saved, out, which, towns=TOWNS):
     out.mkdir(parents=True, exist_ok=True)
     log = out / f"half{which}.jsonl"
+    done = {(r["who"], r["first"]) for r in map(json.loads, log.read_text(encoding="utf-8").splitlines())} if log.exists() else set()  # a restarted exam goes on
     for c, first in enumerate(range(which * CHUNK, towns, 2 * CHUNK)):
         for k in range(3):
             who = WHO[(c + k + which) % 3]
+            if (who, first) in done: continue
             if who != "untrained": train.put_on(minds, saved / who / "best")
             scores, said = train.exam(minds, folk, FIRST + first, min(CHUNK, towns - first), DRAFTS, who != "untrained")
             with log.open("a", encoding="utf-8") as f: f.write(json.dumps({"who": who, "first": first, "scores": scores, "said": said}) + "\n")
@@ -63,6 +65,7 @@ def check():
     train.put_on = lambda minds, folder: worn.append(folder.parent.name)
     with tempfile.TemporaryDirectory() as d:
         for h in (0, 1): half(train.Pretend(), people.Pretend(), Path("saved"), Path(d), h, 15)
+        for h in (0, 1): half(train.Pretend(), people.Pretend(), Path("saved"), Path(d), h, 15)  # nothing left to do
         assert sorted(worn) == ["learn-a"] * 3 + ["learn-b"] * 3, worn
         rows = [json.loads(l) for f in Path(d).glob("half*") for l in f.read_text().splitlines()]
         for r in rows: r["scores"] = [{"untrained": 0, "learn-a": 1, "learn-b": 3}[r["who"]] + .1 * (i % 2) for i in range(len(r["scores"]))]

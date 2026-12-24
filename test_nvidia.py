@@ -13,6 +13,8 @@ sent, plan = [], []
 def fake(req, timeout):
     sent.append(req)
     code = plan.pop(0)
+    if code == "dropped": raise ConnectionResetError("line dropped")
+    if code == "half": return io.BytesIO(b'{"choices": [')
     if code != 200: raise urllib.error.HTTPError(n.URL, code, "no", {}, io.BytesIO(b"nope"))
     return io.BytesIO(json.dumps({"choices": [{"message": {"content": " hi "}}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}}).encode())
 
@@ -21,6 +23,8 @@ n.urllib.request.urlopen = fake
 plan[:] = [429, 503, 200]
 assert n.ask("s", "u", "a/b", 1.0) == ("hi", {"input_tokens": 3, "output_tokens": 1}) and len(sent) == 3
 assert json.loads(sent[0].data)["model"] == "a/b" and sent[0].get_header("Authorization") == "Bearer secret-test"
+sent.clear(); plan[:] = ["dropped", "half", 200]
+assert n.ask("s", "u", "a/b", 1.0)[0] == "hi" and len(sent) == 3, "a dropped line or half an answer must be asked again"
 sent.clear(); plan[:] = [401]
 try: n.ask("s", "u", "a/b", 1.0); raise SystemExit("should have stopped")
 except n.Stop as e: assert "401" in str(e) and "secret" not in str(e) and len(sent) == 1

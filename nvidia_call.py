@@ -2,6 +2,7 @@
 
 It is read from NVIDIA_API_KEY (a Kaggle secret can be put there), else from the file .nvidia_api_key in your home folder.
 """
+import http.client
 import json
 import os
 import threading
@@ -47,6 +48,6 @@ def ask(system, user, model, temperature):
         except urllib.error.HTTPError as e:
             why = f"error {e.code}: {e.read()[:200].decode(errors='replace')}"
             if e.code not in (408, 429) and e.code < 500: break  # a bad key, no access or no credit: asking again will not help
-        except (urllib.error.URLError, TimeoutError) as e: why = str(e)
+        except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError) as e: why = repr(e)[:200]  # a line dropped halfway, or half an answer
         time.sleep(5 * 2 ** attempt)
     raise Stop(f"NVIDIA's {model} failed: {why}")

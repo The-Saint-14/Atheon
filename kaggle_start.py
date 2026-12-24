@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 HERE, OUT = Path(__file__).parent, Path("/kaggle/working")
-TRAIN_MINUTES = 440  # then the exam (about 135) still ends well inside Kaggle's 12 hours
+BEGAN, TRAIN_MINUTES, ALL_MINUTES = time.time(), 465, 612  # the exam takes about 135. Kaggle stops a version at 12 hours and may then lose its files
 
 from kaggle_secrets import UserSecretsClient
 key = UserSecretsClient().get_secret("NVIDIA_API_KEY")
@@ -22,17 +22,34 @@ sp.run([sys.executable, "-m", "pip", "install", "-q", "-U", "transformers", "pef
 for f in ("train.py", "exam.py"): sp.run([sys.executable, f, "--check"], cwd=HERE, check=True)  # with torch here, this also checks the weight change itself
 
 
-def together(jobs):
-    """One job on each GPU; shows their logs until both are over. True if both went well."""
-    runs = {}
-    for gpu, (name, what) in enumerate(jobs.items()):
+def together(jobs, until):
+    """One job on each GPU; shows their logs until both are over. A job that fails goes on from what it saved, five times at most.
+    At `until` whatever still runs is stopped, so the version ends well and Kaggle keeps the files. True if both went well."""
+    def left(): return int((until - time.time()) / 60)
+
+    def start(name, again=False):
+        gpu, what = list(jobs).index(name), jobs[name]
         env = {**os.environ, "NVIDIA_API_KEY": key, "CUDA_VISIBLE_DEVICES": str(gpu), "NVIDIA_PER_MINUTE": "30", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
-        runs[name] = sp.Popen([sys.executable, *map(str, what)], cwd=HERE, env=env, stdin=sp.DEVNULL, stdout=open(OUT / f"{name}.log", "w"), stderr=sp.STDOUT)
+        minutes = ["--minutes", str(left() - 20)] if what[0] == "train.py" else []  # room for a last short exam
+        return sp.Popen([sys.executable, *map(str, what), *minutes], cwd=HERE, env=env, stdin=sp.DEVNULL, stdout=open(OUT / f"{name}.log", "a" if again else "w"), stderr=sp.STDOUT)
+    runs, shown, tries = {}, dict.fromkeys(jobs, 0), dict.fromkeys(jobs, 0)
+    for name in jobs:
+        runs[name] = start(name)
         # one at a time: two loading together collided over a shared file and one died (23 Dec 2026)
         while runs[name].poll() is None and "model loaded" not in (OUT / f"{name}.log").read_text(errors="replace"): time.sleep(3)
-    shown = dict.fromkeys(runs, 0)
     while True:
+        for name, p in runs.items():
+            if p.poll() and tries[name] < 5 and left() > 30:
+                tries[name] += 1
+                print(f"[{name}] RESTART {tries[name]} of 5 after exit code {p.returncode}", flush=True)
+                time.sleep(120)  # long enough for most outages
+                runs[name] = start(name, True)
         over = all(p.poll() is not None for p in runs.values())
+        if not over and left() < 1:
+            print("OUT OF TIME: stopping what still runs", flush=True)
+            for p in runs.values(): p.kill()
+            for p in runs.values(): p.wait()
+            over = True
         for name in runs:
             lines = (OUT / f"{name}.log").read_text(errors="replace").splitlines()
             for l in lines[shown[name]:]: print(f"[{name}] {l[:400]}", flush=True)
@@ -44,7 +61,7 @@ def together(jobs):
 
 
 def exam(saved):
-    good = together({f"exam{h}": ["exam.py", "--half", h, "--saved", saved, "--out", OUT / "exam"] for h in (0, 1)})
+    good = together({f"exam{h}": ["exam.py", "--half", h, "--saved", saved, "--out", OUT / "exam"] for h in (0, 1)}, BEGAN + 60 * ALL_MINUTES)
     sp.run([sys.executable, "exam.py", "--sum", OUT / "exam"], cwd=HERE)
     return good
 
@@ -54,6 +71,6 @@ if "--exam" in sys.argv:
     if not found: sys.exit("No saved weights: add the output of the training run as an input of this notebook.")
     sys.exit(not exam(found[0].parents[4]))
 rounds = sys.argv[sys.argv.index("--rounds") + 1]
-good = together({f"learn-{n}": ["train.py", "--out", OUT / f"learn-{n}", "--rounds", rounds, "--first", first, "--minutes", TRAIN_MINUTES, "--no-final"] for n, first in (("a", 0), ("b", 1000))})
-if not good: sys.exit("A training failed, so there is no exam. What was saved can be examined later with --exam.")
+good = together({f"learn-{n}": ["train.py", "--out", OUT / f"learn-{n}", "--rounds", rounds, "--first", first, "--no-final"] for n, first in (("a", 0), ("b", 1000))}, BEGAN + 60 * TRAIN_MINUTES)
+if not all((OUT / f"learn-{n}" / "best" / "weights").exists() for n in "ab"): sys.exit("A training ended without weights to test, so there is no exam. What was saved is kept.")
 sys.exit(not exam(OUT))
