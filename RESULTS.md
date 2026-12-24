@@ -228,3 +228,18 @@ Many short towns, 24 speeches a round. Plumbing only: 1 or 2 weight changes cann
 - Files survive in saved versions. A round takes 14-17 minutes: writing 2-5, scoring 7, changing the weights about 5.
 - Atheon picked "a little" both times, but the question itself says a small change is wise when it was mostly luck. It must be neutral before his picks mean anything.
 - The untrained exam gave -5.34 and -6.79 on the two GPUs with the same seed: exams this small are mostly noise.
+
+## Phase 2: 8 rounds, step size by rule or by Atheon (23 Dec 2026, Kaggle version 5, `train.py --rounds 8`)
+Final exam: 24 new towns, 2 speeches each, year 1, no memory. Points a speech, 0 is as good as silence. Both runs kept round 8's weights.
+
+| Run | Learned | Untrained | Gain | Better in |
+|---|---|---|---|---|
+| Rule picks the size | -4.63 | -7.24 | +2.61, give or take 1.72 | 19 of 24 |
+| Atheon picks the size | -5.10 | -5.65 | +0.55, give or take 1.58 | 12 of 24 |
+
+- The two untrained exams are the same model in the same towns, yet 1.59 apart: as big as the gain itself. Against the mean of both, the rule gains
+  +1.81 (1.56), Atheon's picks +1.34 (1.50), both runs together +1.58 (1.34, p about .03). A first sign of learning, not proof.
+- Rule against Atheon's picks: +0.47 (1.48), no difference shown. He picked "a little" five times, then "as usual" three times, never by a clear margin.
+- The practice scores favoured Atheon's picks in rounds 5-8 and the final did not: practice scores are not a guide.
+- In 16 speeches scored twice, luck alone moved a speech by about 2.2 points.
+- The learned speeches do not read clearly better. Fewer blame the people (5 of 48 against 11, by a rough word search). Still worse than silence on average.
