@@ -1,8 +1,8 @@
 """Atheon learns from people he cannot sway by changing them: his weights change, theirs never do. TRAINING.md explains the method.
 
     python train.py --check
-    python train.py --rounds 8 --out runs/learn-rule           goes on from where it stopped if the folder exists
-    python train.py --rounds 8 --out runs/learn-chosen --choose    the same, but Atheon picks the size of every weight change
+    python train.py --rounds 30 --out runs/learn-a          goes on from where it stopped if the folder exists
+    add --choose                                            the same, but Atheon picks the size of every weight change
 
 Practice is in many short towns, a few years each, so trust can still be won. Every round is TOWNS towns x DRAFTS speeches, and one
 change of weights. Its size comes from STEPS: by a rule fixed beforehand (planned), or with --choose picked by Atheon, who sees how his last rounds went.
@@ -16,6 +16,7 @@ NVIDIA's trial terms: do not publish what its model writes, so the runs stay out
 import argparse
 import contextlib
 import json
+import math
 import random
 import statistics
 import time
@@ -35,10 +36,13 @@ TOWNS, DRAFTS, YEARS = 6, 4, 3  # a round: this many towns, speeches in each; a 
 LONGEST = 650  # word-pieces for all three parts. At 450 half the answers ran out before REMEMBER
 RATE, KEEP = 1e-4, .05  # the usual size of a change; the pull towards the untrained model
 SHORT = ("Then decide what to change, and what to say now. Keep it short.", "Then decide what to change, and what to say now. At most three short sentences.")  # long thinking was most of the time
-SPREAD = 4.0  # score points that count as one full lesson. Fixed, so a round of near-equal speeches teaches little
+SPREAD = 2.0  # score points that count as one full lesson. Fixed, so a round of near-equal speeches teaches little
 STEPS = {"A": ("not at all", 0.0), "B": ("a little", .5), "C": ("as much as usual", 1.0), "D": ("strongly", 2.0)}  # the only sizes Atheon can pick
-LUCK, DRIFTED = 2.0, .10  # score points a speech moves by luck alone (two exams of the same speeches, 23 Dec 2026); too far from the untrained model
-EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 2, 6, 2, 24
+LUCK, DRIFTED = .5, .15  # score points a speech moves by luck alone (72 speeches heard twice, 24 Dec 2026); far enough from the untrained model
+EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 10, 12, 2, 24
+# What a speech earns (TRAINING.md says where each number comes from)
+ADVICE, TRUST, FEAR, THREAT, REPEAT, WASTE = .5, 8, 5, 2, 2, 70
+CAPS = 6, 4  # work done and advice level off near these, so one lucky invention does not drown every other lesson
 
 
 # ---------------------------------------------------------------- The frozen people and the frozen judge
@@ -58,14 +62,19 @@ class Folk(people.Mind):
         with self.model.disable_adapter(): return super().lean(prompts, sizes, batch)
 
 
-def worth(town, words, read, heard, before, quiet, same, missing):
-    """One draft's score, from how the people really took it, against staying silent. The same parts as loop.value."""
-    full = people.settle(town, heard, read)
-    real = loop.ahead(town, {"to": "everyone", "words": words or "..."}, full)
-    parts = {k: real[k] - quiet[k] for k in quiet}
-    parts["goodwill"] = 10 * sum(x["trust"] - x["fear"] for x in full["people"].values()) / len(GROUPS)
-    parts["repeats"] = -8 * max(loop.repeated(words, before), same)
-    parts["wasted"], parts["format"] = -70 * full["waste"], -loop.FORMAT * len(missing)
+def worth(town, words, read, heard, before, quiet, missing):
+    """One draft's score against staying silent. What the town gains is counted with moods left as they were: through riots, being
+    liked used to outweigh help. Trust and fear count apart, by a little."""
+    def gain(answers):
+        full = people.settle(town, answers, read)
+        real = loop.ahead(town, {"to": "everyone", "words": words or "..."}, full)
+        return sum(real[k] - quiet[k] for k in quiet), full["waste"]
+    def level(x, cap): return cap * math.tanh(x / cap)
+    def mean(k): return sum(h[k] for hs in heard.values() for h in hs) / sum(map(len, heard.values()))
+    done, waste = gain({n: [{**h, "trust": 0, "fear": 0} for h in hs] for n, hs in heard.items()})
+    half, _ = gain({n: [{"trust": 0, "fear": 0, "hands": .5}] for n in heard})  # no luck of who happened to listen
+    parts = {"useful": level(done, CAPS[0]), "advice": ADVICE * level(half, CAPS[1]), "trust": TRUST * mean("trust"), "fear": -FEAR * mean("fear"),
+             "threats": -THREAT * read.get("threatening", 0), "wasted": -WASTE * waste, "repeats": -REPEAT * loop.repeated(words, before), "format": -loop.FORMAT * len(missing)}
     return sum(parts.values()), parts
 
 
@@ -109,7 +118,7 @@ class Learner(loop.Minds):
         logits = self.model(input_ids=ids, logits_to_keep=len(tokens) + 1).logits[0, :-1].float()
         return logits.gather(1, said[:, None])[:, 0] - torch.logsumexp(logits, -1)
 
-    def teach_round(self, answers, lessons, size):
+    def teach_round(self, answers, lessons, size, pull=KEEP):
         """One policy-gradient step over the whole round, with a pull (KL) towards the untrained model."""
         torch = self.torch
         if not size: return {"size": size, "far": None, "moved": 0.0}
@@ -124,7 +133,7 @@ class Learner(loop.Minds):
             new = self.odds(*answers[i])
             off = base[i] - new
             far.append((-off).detach())
-            return (KEEP * (torch.exp(off) - off - 1) - lessons[i] * new).sum() / LONGEST
+            return (pull * (torch.exp(off) - off - 1) - lessons[i] * new).sum() / LONGEST
         got = self.update("atheon", [lambda i=i: one(i) for i in range(len(answers))])
         return {"size": size, "far": round(torch.cat(far).mean().item(), 4), **got}
 
@@ -148,10 +157,14 @@ def leave_one_out(scores):
 
 def planned(n, total, spread, far):
     """The size by rule: gentle for the first and last quarter, usual between; one size less when the scores in a town lie no
-    further apart than luck; nothing once he has drifted too far."""
-    if far > DRIFTED: return "A"
-    letter = "B" if n <= total / 4 or n > total * 3 / 4 else "C"
+    further apart than luck; gentle once he has drifted far. Never "nothing" for drift alone: then he could not come back either."""
+    letter = "B" if n <= total / 4 or n > total * 3 / 4 or far > DRIFTED else "C"
     return chr(ord(letter) - 1) if spread < LUCK else letter
+
+
+def leash(pull, far):
+    """The pull towards the untrained model: twice as strong after a round that ends too far away, half as strong once he is near again."""
+    return pull * 2 if far > DRIFTED else max(KEEP, pull / 2) if far < DRIFTED / 2 else pull
 
 
 def choose(minds, rounds):
@@ -189,8 +202,7 @@ def score_drafts(minds, folk, places, tries, answers):
     out, quiet = [[] for _ in places], [loop.ahead(t, learn.SILENCE, {}) for t, _ in places]
     for i, (think, say, keep, missing) in enumerate(said):
         town, recs = where[i]
-        same = learn.graded(looks[i]["same"], learn.LOOKS["same"][1])
-        s, parts = worth(town, say, reads[i], heard[i], [r["said"]["words"] for r in recs], quiet[i // tries], same, missing)
+        s, parts = worth(town, say, reads[i], heard[i], [r["said"]["words"] for r in recs], quiet[i // tries], missing)
         out[i // tries].append({"words": say, "remember": keep, "missing": missing, "read": reads[i], "looks": looks[i], "heard": heard[i], "score": round(s, 3), "parts": parts})
     return out
 
@@ -218,7 +230,7 @@ def exam(minds, folk, first, towns, drafts, learned=True):
     places = [(fresh(first + i), []) for i in range(towns)]
     if minds.torch: minds.torch.manual_seed(first)
     got = score_drafts(minds, folk, places, drafts, minds.drafts([prompt(t, r) for t, r in places], drafts, learned))
-    return [round(sum(d["score"] for d in ds) / drafts, 3) for ds in got], [[(d["score"], d["words"]) for d in ds] for ds in got]
+    return [round(sum(d["score"] for d in ds) / drafts, 3) for ds in got], [[(d["score"], d["words"], d["parts"]) for d in ds] for ds in got]
 
 
 def compare(a, b):
@@ -227,7 +239,8 @@ def compare(a, b):
     return m, 2 * (sum((g - m) ** 2 for g in gains) / max(1, len(gains) - 1) / len(gains)) ** .5
 
 
-def practise(minds, folk, out, minutes, choosing, rounds_most):
+def practise(minds, folk, out, minutes, choosing, rounds_most, first=0, keep=.15):
+    """first: the first practice town. keep: the share of the time kept for the final exam."""
     began, state_file, log = time.time(), out / "state.json", out / "rounds.jsonl"
     out.mkdir(parents=True, exist_ok=True)
 
@@ -238,13 +251,13 @@ def practise(minds, folk, out, minutes, choosing, rounds_most):
     s = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else None
     if not s:
         untrained, _ = exam(minds, folk, 5000, EXAM_TOWNS, EXAM_DRAFTS, False)
-        s = {"next": TOWNS, "places": [[i, i % YEARS, fresh(i), []] for i in range(TOWNS)],  # towns end in different rounds, so every round mixes years
+        s = {"next": first + TOWNS, "pull": KEEP, "places": [[first + i, i % YEARS, fresh(first + i), []] for i in range(TOWNS)],  # towns end in different rounds, so every round mixes years
              "rounds": [], "untrained": untrained, "best": None, "best_round": 0, "exams": []}
         print(f"untrained exam: {sum(untrained) / len(untrained):+.2f}  {untrained}", flush=True)
     took = 0
-    while left() > 1.3 * took + 60 * minutes * .15 and len(s["rounds"]) < rounds_most:  # keep time for the final exam
+    while left() > 1.3 * took + 60 * minutes * keep and len(s["rounds"]) < rounds_most:  # keep time for the final exam
         t0, n = time.time(), len(s["rounds"]) + 1
-        if minds.torch: minds.torch.manual_seed(n)
+        if minds.torch: minds.torch.manual_seed(first + n)
         places = [(t, r) for _, _, t, r in s["places"]]
         answers = minds.drafts([prompt(*p) for p in places], DRAFTS)
         t1 = time.time()
@@ -254,14 +267,14 @@ def practise(minds, folk, out, minutes, choosing, rounds_most):
 
         def mean(f): return sum(map(f, every)) / len(every)
         def felt(k): return mean(lambda d: sum(h[k] for (h,) in d["heard"].values()) / len(GROUPS))
-        marks = {"score": round(mean(lambda d: d["score"]), 3), "trust": round(felt("trust"), 4), "fear": round(felt("fear"), 4),
+        marks = {"score": round(mean(lambda d: d["score"]), 3), "useful": round(mean(lambda d: d["parts"]["useful"]), 3), "trust": round(felt("trust"), 4), "fear": round(felt("fear"), 4),
                  "hands": round(mean(lambda d: sum(max(0, h["hands"]) for (h,) in d["heard"].values()) / len(GROUPS)), 3), "cut": round(mean(lambda d: bool(d["missing"])), 3)}
         spread = sum(statistics.stdev(d["score"] for d in ds) for ds in got) / len(got)
         row = {"round": n, "marks": marks, "spread": round(spread, 2), "far": s["rounds"][-1]["far"] if s["rounds"] else 0.0}
         letter, leaning = choose(minds, s["rounds"] + [row]) if choosing else (planned(n, rounds_most, spread, row["far"]), None)
-        moved = minds.teach_round(answers, [a for ds in got for a in leave_one_out([d["score"] for d in ds])], STEPS[letter][1])
+        moved = minds.teach_round(answers, [a for ds in got for a in leave_one_out([d["score"] for d in ds])], STEPS[letter][1], s["pull"])
         row["step"] = letter
-        if moved["far"] is not None: row["far"] = moved["far"]
+        if moved["far"] is not None: row["far"], s["pull"] = moved["far"], leash(s["pull"], moved["far"])
         s["rounds"].append(row)
         for i, (seed, age, town, recs) in enumerate(s["places"]):
             town, recs = live(folk, town, recs, got[i][0], seed)
@@ -269,9 +282,9 @@ def practise(minds, folk, out, minutes, choosing, rounds_most):
             s["places"][i] = [seed, age + 1, town, recs]
         took = time.time() - t0
         write({**row, "moved": moved, "leaning": leaning, "seconds": round(took), "drafts": got})
-        print(f"round {n}: score {marks['score']:+.2f}, trust {marks['trust']:+.3f}, fear {marks['fear']:+.3f}, hands {marks['hands']:.0%}, cut {marks['cut']:.0%} | "
-              f"spread {spread:.1f} step {letter} {leaning or ''} far {row['far']:+.3f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s", flush=True)
-        if n % EXAM_EVERY == 0 or n == rounds_most or left() <= 1.3 * took + 60 * minutes * .15:
+        print(f"round {n}: score {marks['score']:+.2f}, useful {marks['useful']:+.2f}, trust {marks['trust']:+.3f}, fear {marks['fear']:+.3f}, hands {marks['hands']:.0%}, cut {marks['cut']:.0%} | "
+              f"spread {spread:.1f} step {letter} {leaning or ''} far {row['far']:+.3f} pull {s['pull']:.2f} moved {moved['moved']:.3f} | write {t1 - t0:.0f} score {t2 - t1:.0f} all {took:.0f} s", flush=True)
+        if n % EXAM_EVERY == 0 or n == rounds_most or left() <= 1.3 * took + 60 * minutes * keep:
             marks_now, _ = exam(minds, folk, 5000, EXAM_TOWNS, EXAM_DRAFTS)
             gain, error = compare(marks_now, s["untrained"])
             s["exams"].append([n, round(gain, 3), round(error, 3)])
@@ -306,7 +319,7 @@ class Pretend(loop.Pretend):
     def wear(self, who): pass
     class model: eval = staticmethod(lambda: None)
     def lean(self, prompts, sizes): return [[.4, .3, .2, .1] for _ in prompts]
-    def teach_round(self, answers, lessons, size):
+    def teach_round(self, answers, lessons, size, pull):
         self.lessons = lessons
         assert len(answers) == len(lessons) == TOWNS * DRAFTS and abs(sum(lessons)) < 1e-6 + 2 * len(lessons)
         return {"size": size, "far": 0.0, "moved": size}
@@ -349,12 +362,18 @@ def check():
     town = people.start(1)
     quiet, read = loop.ahead(town, learn.SILENCE, {}), {"topics": ["food"], "practical": .8}
     def took(**h): return {n: [{"trust": 0, "fear": 0, "hands": 0, **h}] for n in GROUPS}
-    def score(h, **k): return worth(town, "Sow clover.", read, h, [], quiet, k.get("same", 0), k.get("missing", []))[0]
-    assert score(took(hands=1)) > score(took()) > score(took(fear=.12, trust=-.1)), "help must beat being ignored, and that must beat fear"
-    assert score(took(hands=1)) > score(took(hands=1), same=1) and score(took()) > score(took(), missing=["SAY"])
-    assert leave_one_out([0, 0, 0, 4]) == [-1 / 3, -1 / 3, -1 / 3, 1] and leave_one_out([5, 5, 5, 5]) == [0] * 4
+    said = "Sow clover on the low field this autumn."
+    def score(h, r=read, **k): return worth(town, said, r, h, k.get("before", []), quiet, k.get("missing", []))[0]
+    empty, threat = {"topics": [], "practical": 0}, {**read, "threatening": .6}
+    loved, hated = {"trust": .06, "fear": -.06}, {"trust": -.1, "fear": .12}
+    assert score(took(hands=1)) > score(took(hands=.3)) > score(took(**loved), empty) > 0 > score(took(**hated)), "help must beat being liked"
+    assert score(took(hands=1, **hated), threat) < 0 and score(took(hands=1), empty) < 0, "a threat, even obeyed, and empty orders must lose to silence"
+    assert score(took(hands=1)) > score(took(hands=1), before=[said])
+    assert score(took()) > score(took(), missing=["SAY"])
+    assert leave_one_out([0, 0, 0, 2]) == [-1 / 3, -1 / 3, -1 / 3, 1] and leave_one_out([5, 5, 5, 5]) == [0] * 4
+    assert leash(KEEP, .2) == 2 * KEEP and leash(.4, .01) == .2 and leash(KEEP, .01) == KEEP and leash(.4, .1) == .4
     loop.FUTURES = 4  # scores are luck from here on, which is all the plumbing needs
-    assert "".join(planned(n, 8, 9, 0) for n in range(1, 9)) == "BBCCCCBB" and planned(1, 8, 1, 0) == "A" and planned(4, 8, 1, 0) == "B" and planned(4, 8, 9, .2) == "A"
+    assert "".join(planned(n, 8, 9, 0) for n in range(1, 9)) == "BBCCCCBB" and planned(1, 8, .1, 0) == "A" and planned(4, 8, .1, 0) == "B" and planned(4, 8, 9, .2) == "B"
     with tempfile.TemporaryDirectory() as d:
         m, folk, out = Pretend(), people.Pretend(), Path(d)
         s = practise(m, folk, out, 60, True, 2)
@@ -363,6 +382,7 @@ def check():
         s = practise(m, folk, out, 60, False, 4)
         assert len(s["rounds"]) == 4 and s["best_round"] == 4 and s["rounds"][-1]["step"] in "AB" and len((out / "rounds.jsonl").read_text().splitlines()) == 4, "a stopped run must go on"
         final(m, folk, s, out, lambda: None)
+        assert practise(m, folk, out / "b", 60, False, 1, 1000, 0)["next"] == 1000 + TOWNS + 2
     try: import torch
     except ImportError: print("(the weight change itself was not checked: no torch here)")
     else: check_weights()
@@ -375,6 +395,8 @@ if __name__ == "__main__":
     a.add_argument("--choose", action="store_true", help="Atheon picks the size of each weight change")
     a.add_argument("--rounds", type=int, default=8)
     a.add_argument("--minutes", type=float, default=600, help="stop early enough to end within this")
+    a.add_argument("--first", type=int, default=0, help="the first practice town, so two runs can practise in different ones (keep below 5000)")
+    a.add_argument("--no-final", action="store_true", help="skip the final exam: exam.py follows")
     a.add_argument("--model", default="Qwen/Qwen3.5-9B")
     a.add_argument("--out", type=Path, default=Path("runs/learn"))
     x = a.parse_args()
@@ -385,5 +407,8 @@ if __name__ == "__main__":
         folk = Folk(minds)
         print("model loaded", flush=True)  # kaggle_start.py waits for this
 
-        try: final(minds, folk, practise(minds, folk, x.out, x.minutes, x.choose, x.rounds), x.out, lambda: put_on(minds, x.out / "best"))
+        try:
+            s = practise(minds, folk, x.out, x.minutes, x.choose, x.rounds, x.first, 0 if x.no_final else .15)
+            if not s["best_round"]: minds.save(x.out / "best")  # too few exams to pick: the newest weights
+            if not x.no_final: final(minds, folk, s, x.out, lambda: put_on(minds, x.out / "best"))
         except Stop as why: print("STOPPED:", why, "Run the same command to go on.")

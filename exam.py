@@ -1,10 +1,10 @@
 """Did he learn? The two saved versions and the untrained model in the same new towns, one shared baseline.
 
     python exam.py --check
-    python exam.py --half 0 --saved <folder with learn-rule and learn-chosen> --out <folder>     one GPU's half of the towns
+    python exam.py --half 0 --saved <folder with learn-a and learn-b> --out <folder>     one GPU's half of the towns
     python exam.py --sum <folder>                                                               both halves together
 
-Fixed before it ran (24 Dec 2026): 60 towns nobody has practised or been examined in, 4 speeches each, year 1, no memory.
+Fixed before it ran (24 Dec 2026, the second big exam; the first is in RESULTS.md and the git history): 60 towns nobody has practised or been examined in, 4 speeches each, year 1, no memory.
 The question is whether both versions together beat the untrained model. Yes only if the gain is larger than its give-or-take.
 Each GPU puts all three through its own towns, in turning order, so neither a GPU nor the hour can favour one of them.
 """
@@ -17,7 +17,7 @@ import loop
 import nvidia_call
 import train
 
-WHO, TOWNS, DRAFTS, CHUNK, FIRST = ("untrained", "learn-rule", "learn-chosen"), 60, 4, 6, 20000
+WHO, TOWNS, DRAFTS, CHUNK, FIRST = ("untrained", "learn-a", "learn-b"), 60, 4, 6, 30000
 
 
 def half(minds, folk, saved, out, which, towns=TOWNS):
@@ -33,10 +33,13 @@ def half(minds, folk, saved, out, which, towns=TOWNS):
 
 
 def total(out):
-    by = {w: {} for w in WHO}
+    by, made = {w: {} for w in WHO}, {w: {} for w in WHO}
     for f in sorted(out.glob("half*.jsonl")):
         for r in map(json.loads, f.read_text(encoding="utf-8").splitlines()):
             for i, s in enumerate(r["scores"]): by[r["who"]][r["first"] + i] = s
+            for ds in r["said"]:
+                for *_, parts in ds:
+                    for k, x in parts.items(): made[r["who"]].setdefault(k, []).append(x)
     towns = sorted(set.intersection(*(set(d) for d in by.values())))
     base = [by["untrained"][t] for t in towns]
     mine = {w: [by[w][t] for t in towns] for w in WHO[1:]}
@@ -45,9 +48,10 @@ def total(out):
     for w, xs in mine.items():
         gain, error = train.compare(xs, base)
         print(f"{w}: {statistics.mean(xs):+.2f}, gain {gain:+.2f} give or take {error:.2f}, better in {sum(x > b for x, b in zip(xs, base))} of {len(towns)}")
-    gain, error = train.compare(mine["learn-rule"], mine["learn-chosen"])
-    print(f"rule against Atheon's picks: {gain:+.2f} give or take {error:.2f}")
+    gain, error = train.compare(mine["learn-a"], mine["learn-b"])
+    print(f"run a against run b: {gain:+.2f} give or take {error:.2f}")
     gain, error = train.compare(mine["both together"], base)
+    for w in WHO: print(f"{w}, what the score is made of: " + ", ".join(f"{k} {statistics.mean(v):+.2f}" for k, v in made[w].items()))
     print("ANSWER:", "yes, he learned" if gain > error else "no, he got worse" if gain < -error else "not shown")
     return gain
 
@@ -59,9 +63,9 @@ def check():
     train.put_on = lambda minds, folder: worn.append(folder.parent.name)
     with tempfile.TemporaryDirectory() as d:
         for h in (0, 1): half(train.Pretend(), people.Pretend(), Path("saved"), Path(d), h, 15)
-        assert sorted(worn) == ["learn-chosen"] * 3 + ["learn-rule"] * 3, worn
+        assert sorted(worn) == ["learn-a"] * 3 + ["learn-b"] * 3, worn
         rows = [json.loads(l) for f in Path(d).glob("half*") for l in f.read_text().splitlines()]
-        for r in rows: r["scores"] = [{"untrained": 0, "learn-rule": 1, "learn-chosen": 3}[r["who"]] + .1 * (i % 2) for i in range(len(r["scores"]))]
+        for r in rows: r["scores"] = [{"untrained": 0, "learn-a": 1, "learn-b": 3}[r["who"]] + .1 * (i % 2) for i in range(len(r["scores"]))]
         for f in Path(d).glob("half*"): f.unlink()
         (Path(d) / "half0.jsonl").write_text("\n".join(map(json.dumps, rows)))
         with contextlib.redirect_stdout(io.StringIO()) as seen: assert abs(total(Path(d)) - 2) < 1e-9

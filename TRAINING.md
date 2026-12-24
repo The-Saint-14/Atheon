@@ -5,8 +5,23 @@
 | Where the change lives | **QLoRA**: Qwen3.5 9B frozen in 4 bits, small learned matrices beside every linear layer (rank 16) | Fits one free 16 GB GPU. Small ranks are reported to match full fine-tuning for reinforcement learning |
 | What a lesson is | **Leave-one-out policy gradient (RLOO)**: 4 speeches to the same town, each against the mean of the other 3 | Our scores are noisy, and this kind was reported to stand noise better than learning only from the best speech (RAFT) |
 | How far one round goes | **One pass** over each round, gradient size capped at 1 | A second pass with PPO-style clipping was built and tried: it cost about as much time as gathering new speeches, which teach more |
-| What holds him near himself | **A KL pull towards the untrained model** | The first try drifted far in 7 years without getting better |
-| How big the change is | Four fixed sizes: 0, 0.5, 1, 2 times the usual. In one run **a rule** picks (gentle in the first and last quarter, usual between; one size less when a town's scores lie within luck, 2 points; none past a drift of 0.10). In the other **Atheon picks** after seeing his marks | Letting him pick is the user's idea (23 Dec 2026). The question gives no hint which size is wise |
+| What holds him near himself | **A KL pull towards the untrained model**, twice as strong after every round that ends further than 0.15 away, weaker again once he is back under half of that | The first try drifted far in 7 years without getting better. Until 24 Dec 2026 training simply stopped at 0.10 and could never start again |
+| How big the change is | Four fixed sizes: 0, 0.5, 1, 2 times the usual. In one run **a rule** picks (gentle in the first and last quarter and past a drift of 0.15, usual between; one size less when a town's scores lie within luck, 0.5 points). In the other **Atheon picks** after seeing his marks | Letting him pick is the user's idea (23 Dec 2026). The question gives no hint which size is wise |
+
+## What a speech earns (`train.worth`, new on 24 Dec 2026)
+
+Score against silence = useful + advice + 8 x trust - 5 x fear - 2 x threats - 70 x wasted work - 2 x repeated phrases - 1 for each missing part.
+
+| Part | What it is | Why |
+|---|---|---|
+| Useful | What the town gains (people, progress, and what is left after ten silent years) from the work people really do, with moods left as they were. Levels off near 6 | The old score let moods act through riots: being liked without helping earned +4.1, good advice followed by all +1.7 to +2.6 |
+| Advice | Half of what the same advice gives if half the town does it. Levels off near 4 | Half of all speeches moved too few hands to change anything, so there was nothing to learn from. No luck of who listened |
+| Trust | 8 points per unit | In 384 speeches a group did +0.97 (0.21) more work per unit of trust it already had. Ten years of that is worth about 16; halved because the four readings in one town differ mostly by luck |
+| Fear | 5 points per unit | It did not change how much people do (+0.04, give or take 0.17), so it counts only as harm |
+
+Tested on 72 speeches in 18 towns, each heard twice. Lessons from one hearing against the other: old 0.67, new 0.87 alike (1 is identical). Against how useful the speech is
+next time: 0.43, 0.71. Between two judges (Qwen, Nemotron 120B): 0.53, 0.97. Advice, threats and repeats come from the speech alone, which helps the new figures; useful alone
+gives 0.68, 0.69 and 0.96. Of the 384 lessons already taught, 130 point the other way under the new score, so training starts again from untrained weights.
 
 **Not used:** full fine-tuning (does not fit); DoRA (slower, and small gains are not our problem); PiSSA and LoftQ (better starting points for long training
 on much data); DPO (keeps only which speech was better, not by how much); RAFT (easily misled by lucky scores); prompt tuning and memory alone (not a change of the model's weights).

@@ -7,8 +7,6 @@ import json
 import sys
 from pathlib import Path
 
-PARTS = ("protect", "advance", "carry on", "goodwill", "repeats", "wasted", "format")
-
 
 def rounds(folder): return [json.loads(l) for l in (Path(folder) / "rounds.jsonl").read_text(encoding="utf-8").splitlines()]
 
@@ -22,6 +20,7 @@ if "--drafts" in sys.argv:
             for n, (h,) in t["heard"].items(): print(f"  {n} {h['trust']:+.2f}/{h['fear']:+.2f}/{h['hands']:+.1f}: {h['words'][:150]}")
 else:
     for folder in args:
+        PARTS = list(rounds(folder)[0]["drafts"][0][0]["parts"])
         print(f"== {folder}\nround score | " + " ".join(f"{k:>8}" for k in PARTS) + " | step far seconds")
         for r in rounds(folder):
             ts = [t for place in r["drafts"] for t in place]

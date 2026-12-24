@@ -19,3 +19,5 @@ with each other. Its rules change only between runs, and only if it does better 
 Test, 22 Dec 2026: Sonnet 5.5 87/90 (Haiku 5.5 83/90; Qwen3.5 9B 84/90 on its own scales).
 Six-speech trial with Haiku as the people: 8/8; a threat now raises fear +.095, more than twice any other speech.
 The people's new prompt has not been run on Qwen yet.
+24 Dec 2026: Nemotron 120B read 360 replies Qwen had already judged (the replies are its own). They agree on following in 91%, on more afraid in 65%, on thinking worse of the voice in 78%;
+Nemotron is the harsher one. Atheon and the judge sharing Qwen is therefore not what held learning back. Qwen stays. Nemotron answered 185 of 720 on a scale of 0 to 1 instead of 0 to 100: mind that if it ever judges.
