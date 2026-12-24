@@ -1,7 +1,7 @@
 """Emails the owner, and nobody else: python notify.py "subject" "text"
 
-Reads .atheon_mail in the home folder (never in this repo): line 1 the address, line 2 a Gmail app password.
-The mail goes from that address to that same address. The password is never printed.
+Reads .atheon_mail in the home folder (never in this repo): line 1 the address it is sent from, line 2 that
+address's Gmail app password, line 3 (if any) the owner's address to send to. Without line 3 it goes to line 1. The password is never printed.
 """
 import smtplib
 import sys
@@ -13,10 +13,11 @@ FILE = Path.home() / ".atheon_mail"
 
 def send(subject, text, smtp=smtplib.SMTP_SSL):
     lines = [l.strip() for l in FILE.read_text(encoding="utf-8-sig").splitlines() if l.strip()] if FILE.exists() else []
-    if len(lines) != 2: return f"Not set up yet: {FILE} needs two lines, the address and the app password."
+    if len(lines) not in (2, 3) or "@" not in lines[0] or "@" in lines[1] or "@" not in lines[-1 if len(lines) == 3 else 0]:
+        return f"Not set up yet: {FILE} needs the sending address, its app password and, if different, the address to send to, a line each."
     who, word = lines[0], lines[1].replace(" ", "")
     m = EmailMessage()
-    m["Subject"], m["From"], m["To"] = "[Atheon] " + subject, who, who
+    m["Subject"], m["From"], m["To"] = "[Atheon] " + subject, who, lines[2] if len(lines) == 3 else who
     m.set_content(text)
     try:
         with smtp("smtp.gmail.com", 465, timeout=20) as s:
