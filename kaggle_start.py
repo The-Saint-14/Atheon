@@ -29,8 +29,9 @@ def together(jobs, until):
     def left(): return int((until - time.time()) / 60)
 
     def start(name, again=False):
+        # 18 a minute on each GPU: together under the 40 that users report. At 2 x 30 NVIDIA refused for hours on 25 and 27 Dec 2026
         gpu, what = list(jobs).index(name), jobs[name]
-        env = {**os.environ, "NVIDIA_API_KEY": key, "CUDA_VISIBLE_DEVICES": str(gpu), "NVIDIA_PER_MINUTE": "30", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
+        env = {**os.environ, "NVIDIA_API_KEY": key, "CUDA_VISIBLE_DEVICES": str(gpu), "NVIDIA_PER_MINUTE": "18", "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
         minutes = ["--minutes", str(left() - 20)] if what[0] == "train.py" else []  # room for a last short exam
         return sp.Popen([sys.executable, *map(str, what), *minutes], cwd=HERE, env=env, stdin=sp.DEVNULL, stdout=open(OUT / f"{name}.log", "a" if again else "w"), stderr=sp.STDOUT)
     runs, shown, tries = {}, dict.fromkeys(jobs, 0), dict.fromkeys(jobs, 0)
