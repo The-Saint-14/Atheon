@@ -21,6 +21,7 @@ def fake(req, timeout):
 
 n.urllib.request.urlopen = fake
 plan[:] = [429, 503, 200]
+n.wait_turn = lambda: None
 assert n.ask("s", "u", "a/b", 1.0) == ("hi", {"input_tokens": 3, "output_tokens": 1}) and len(sent) == 3
 assert json.loads(sent[0].data)["model"] == "a/b" and sent[0].get_header("Authorization") == "Bearer secret-test"
 sent.clear(); plan[:] = ["dropped", "half", 200]
@@ -28,4 +29,9 @@ assert n.ask("s", "u", "a/b", 1.0)[0] == "hi" and len(sent) == 3, "a dropped lin
 sent.clear(); plan[:] = [401]
 try: n.ask("s", "u", "a/b", 1.0); raise SystemExit("should have stopped")
 except n.Stop as e: assert "401" in str(e) and "secret" not in str(e) and len(sent) == 1
+sent.clear(); plan[:] = [429] * 8 + [200]
+assert n.ask("s", "u", "a/b", 1.0)[0] == "hi" and len(sent) == 9, "refusals must be waited out, not counted as failures"
+sent.clear(); plan[:] = [429] * 99
+try: n.ask("s", "u", "a/b", 1.0); raise SystemExit("should have given up")
+except n.Refused as e: assert "secret" not in str(e) and len(sent) < 15, len(sent)
 print("test_nvidia: all checks passed")

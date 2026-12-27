@@ -11,6 +11,7 @@ Each GPU puts all three through its own towns, in turning order, so neither a GP
 import argparse
 import json
 import statistics
+import sys
 from pathlib import Path
 
 import loop
@@ -43,6 +44,7 @@ def total(out):
                 for *_, parts in ds:
                     for k, x in parts.items(): made[r["who"]].setdefault(k, []).append(x)
     towns = sorted(set.intersection(*(set(d) for d in by.values())))
+    if not towns: return print("No town has been through all three yet.")
     base = [by["untrained"][t] for t in towns]
     mine = {w: [by[w][t] for t in towns] for w in WHO[1:]}
     mine["both together"] = [statistics.mean(x) for x in zip(*mine.values())]
@@ -90,4 +92,5 @@ if __name__ == "__main__":
         nvidia_call.key()
         minds = train.Learner("Qwen/Qwen3.5-9B", x.out / "none")
         print("model loaded", flush=True)
-        half(minds, train.Folk(minds), x.saved, x.out, x.half)
+        try: half(minds, train.Folk(minds), x.saved, x.out, x.half)
+        except nvidia_call.Refused as why: print("REFUSED:", why, flush=True); sys.exit(3)  # kaggle_start.py does not start this again

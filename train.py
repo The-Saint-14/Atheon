@@ -417,4 +417,5 @@ if __name__ == "__main__":
             s = practise(minds, folk, x.out, x.minutes, x.choose, x.rounds, x.first, 0 if x.no_final else .15)
             if not s["best_round"]: minds.save(x.out / "best")  # too few exams to pick: the newest weights
             if not x.no_final: final(minds, folk, s, x.out, lambda: put_on(minds, x.out / "best"))
+        except nvidia_call.Refused as why: print("REFUSED:", why, flush=True); sys.exit(3)  # kaggle_start.py does not start this again
         except Stop as why: sys.exit(f"STOPPED: {why} Run the same command to go on.")  # not a success: kaggle_start.py starts it again

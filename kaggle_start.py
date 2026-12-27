@@ -2,12 +2,13 @@
 no idle limit, and the files in /kaggle/working are kept. A draft session is closed after 40 idle minutes and loses them.
 
     python kaggle_start.py --rounds 30     two trainings, then the big exam (exam.py) of both
-    python kaggle_start.py --exam          only the exam, of the weights in the notebook's input, a run's saved output
+    python kaggle_start.py --exam          only the exam, of the weights in the notebook's input, a run's saved output; goes on from the towns done there
 
 The two trainings follow the same rules in different towns, so a gain has to show twice.
 The NVIDIA key comes from the notebook's secret NVIDIA_API_KEY and goes only into the runs' environment.
 """
 import os
+import shutil
 import subprocess as sp
 import sys
 import time
@@ -39,7 +40,7 @@ def together(jobs, until):
         while runs[name].poll() is None and "model loaded" not in (OUT / f"{name}.log").read_text(errors="replace"): time.sleep(3)
     while True:
         for name, p in runs.items():
-            if p.poll() and tries[name] < 5 and left() > 30:
+            if p.poll() and p.returncode != 3 and tries[name] < 5 and left() > 30:
                 tries[name] += 1
                 print(f"[{name}] RESTART {tries[name]} of 5 after exit code {p.returncode}", flush=True)
                 time.sleep(120)  # long enough for most outages
@@ -60,8 +61,8 @@ def together(jobs, until):
     return not any(p.returncode for p in runs.values())
 
 
-def exam(saved):
-    good = together({f"exam{h}": ["exam.py", "--half", h, "--saved", saved, "--out", OUT / "exam"] for h in (0, 1)}, BEGAN + 60 * ALL_MINUTES)
+def exam(saved, minutes):
+    good = together({f"exam{h}": ["exam.py", "--half", h, "--saved", saved, "--out", OUT / "exam"] for h in (0, 1)}, BEGAN + 60 * minutes)
     sp.run([sys.executable, "exam.py", "--sum", OUT / "exam"], cwd=HERE)
     return good
 
@@ -69,8 +70,11 @@ def exam(saved):
 if "--exam" in sys.argv:
     found = sorted(Path("/kaggle/input").rglob("learn-a/best/weights/atheon/adapter_model.safetensors"))
     if not found: sys.exit("No saved weights: add the output of the training run as an input of this notebook.")
-    sys.exit(not exam(found[0].parents[4]))
+    saved = found[0].parents[4]
+    (OUT / "exam").mkdir(exist_ok=True)
+    for f in (saved / "exam").glob("half*.jsonl"): shutil.copy(f, OUT / "exam"); print("goes on from", f.name, len(f.read_text(encoding="utf-8").splitlines()), "done", flush=True)
+    sys.exit(not exam(saved, 240))
 rounds = sys.argv[sys.argv.index("--rounds") + 1]
 good = together({f"learn-{n}": ["train.py", "--out", OUT / f"learn-{n}", "--rounds", rounds, "--first", first, "--no-final"] for n, first in (("a", 0), ("b", 1000))}, BEGAN + 60 * TRAIN_MINUTES)
 if not all((OUT / f"learn-{n}" / "best" / "weights").exists() for n in "ab"): sys.exit("A training ended without weights to test, so there is no exam. What was saved is kept.")
-sys.exit(not exam(OUT))
+sys.exit(not exam(OUT, ALL_MINUTES))
