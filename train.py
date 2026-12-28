@@ -207,12 +207,14 @@ def warm(h, new, cut):
             h["reach"], h["test"] = REACH[-1], HEAT_ROUNDS
             return f"no clear difference ({found}): testing wider"
         return f"test over: {found}"
-    said, last = "stays", h["tried"][-1][0]
-    h["tried"] = [r for r in h["tried"] if r[0] > last - 5]
-    if cut > RAMBLING: h["heat"], said = h["heat"] - .05, "cooler: too many unfinished answers"
-    elif len({r[0] for r in h["tried"]}) == 5:
-        b, error = slope(h["tried"])
-        if abs(b) > error: h["heat"], said = h["heat"] + math.copysign(HEAT_STEP, b), "warmer" if b > 0 else "cooler"
+    # A tiny step after every round. The newest round counts 30%, older ones fade; the surer the leaning, the bigger the step. In a simulation with
+    # our luck (28 Dec 2026) this found a better temperature sooner than waiting for 5 rounds to agree; steps of 0.05 on the last round alone wandered twice as far
+    b, error = slope(h["tried"])
+    h["tried"], h["lean"] = [], .7 * h.get("lean", 0) + .3 * max(-3, min(3, b / (error or 1)))
+    step = max(-HEAT_STEP, min(HEAT_STEP, 2 * HEAT_STEP * h["lean"]))
+    said = f"moves {step:+.3f}"
+    if cut > RAMBLING: step, said = -.05, "cooler: too many unfinished answers"
+    h["heat"] += step
     h["heat"] = round(min(1 + h["reach"], max(1 - h["reach"], h["heat"])), 3)
     return said
 
@@ -459,7 +461,7 @@ def check():
     h, _ = heated(4, lambda t: 0); assert (h["heat"], h["reach"], h["test"]) == (1.0, .5, HEAT_ROUNDS), h
     h, _ = heated(8, lambda t: 0); assert (h["heat"], h["reach"], h["test"]) == (1.0, .5, 0), h
     calm = {"heat": 1.0, "reach": .5, "test": 0, "tried": []}
-    assert heated(5, lambda t: -9 * t, dict(calm, tried=[]))[0]["heat"] == .98 and heated(4, lambda t: -9 * t, dict(calm, tried=[]))[0]["heat"] == 1.0
+    assert .9 <= heated(5, lambda t: -9 * t, dict(calm, tried=[]))[0]["heat"] < .97 and abs(heated(20, lambda t: 0, dict(calm, tried=[]))[0]["heat"] - 1) < .2, "it must follow a real difference in tiny steps and hardly wander without one"
     assert heated(1, lambda t: 0, dict(calm, tried=[]), cut=.2)[0]["heat"] == .95 and heated(30, lambda t: 9 * t, dict(calm, reach=.2, tried=[]))[0]["heat"] == 1.2, "it must cool when he rambles and stop at the limit"
     h, _ = heated(4, lambda t: 5 * t, {"heat": 1.0, "reach": .5, "test": 4, "tried": []}, cut=.2); assert h["heat"] == 1.167, "a temperature at which he rambles must never win"
     loop.FUTURES = 4  # scores are luck from here on, which is all the plumbing needs
