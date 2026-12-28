@@ -2,7 +2,7 @@
 no idle limit, and the files in /kaggle/working are kept. A draft session is closed after 40 idle minutes and loses them.
 
     python kaggle_start.py --rounds 30     two trainings, then the big exam (exam.py) of both
-    python kaggle_start.py --exam          only the exam, of the weights in the notebook's input, a run's saved output; goes on from the towns done there
+    python kaggle_start.py --exam          only the exam, of the weights in the notebook's input, a run's saved output; goes on from the towns done in any input
 
 The two trainings follow the same rules in different towns, so a gain has to show twice.
 The NVIDIA key comes from the notebook's secret NVIDIA_API_KEY and goes only into the runs' environment.
@@ -73,7 +73,9 @@ if "--exam" in sys.argv:
     if not found: sys.exit("No saved weights: add the output of the training run as an input of this notebook.")
     saved = found[0].parents[4]
     (OUT / "exam").mkdir(exist_ok=True)
-    for f in (saved / "exam").glob("half*.jsonl"): shutil.copy(f, OUT / "exam"); print("goes on from", f.name, len(f.read_text(encoding="utf-8").splitlines()), "done", flush=True)
+    def done(f): return len(f.read_text(encoding="utf-8").splitlines())
+    for name in ("half0.jsonl", "half1.jsonl"):  # an exam-only run saves no weights, so its newer exam files come in as a second input: the fullest count
+        for f in sorted(Path("/kaggle/input").rglob("exam/" + name), key=done)[-1:]: shutil.copy(f, OUT / "exam"); print("goes on from", f, done(f), "done", flush=True)
     sys.exit(not exam(saved, 240))
 rounds = sys.argv[sys.argv.index("--rounds") + 1]
 good = together({f"learn-{n}": ["train.py", "--out", OUT / f"learn-{n}", "--rounds", rounds, "--first", first, "--no-final"] for n, first in (("a", 0), ("b", 1000))}, BEGAN + 60 * TRAIN_MINUTES)
