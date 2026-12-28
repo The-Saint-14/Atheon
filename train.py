@@ -432,8 +432,8 @@ def check_weights():
         eos_token_id, pad_token_id = 50, 0
         def __call__(self, texts, **k): return BatchEncoding({"input_ids": torch.tensor([[1, 2, 3]] * len(texts)), "attention_mask": torch.ones(len(texts), 3, dtype=torch.long)})
     m.tok = Tok()
-    said = m.together(["x"] * 6, [1e-4] * 3 + [1.5] * 3)
-    assert said[0] == said[1] == said[2] and said[3] != said[4] != said[5] != said[0], "each speech must be written at its own temperature"
+    said = m.together(["x"] * 6, [1e-7] * 3 + [1.5] * 3)  # this cold because a model that has learned nothing finds all words nearly alike
+    assert said[0] == said[1] == said[2] and said[3] != said[4] != said[5] != said[0], ("each speech must be written at its own temperature", [t[:12] for t in said])
 
 
 def check():
