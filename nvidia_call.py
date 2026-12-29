@@ -16,7 +16,8 @@ from claude_call import Stop
 URL, KEY_FILE = "https://integrate.api.nvidia.com/v1/chat/completions", Path.home() / ".nvidia_api_key"
 GAP = 60 / float(os.environ.get("NVIDIA_PER_MINUTE") or 35)  # seconds between calls; two runs at once must share it. NVIDIA does not publish the limit; users report about 40 a minute
 PATIENCE = 30 * 60  # seconds to wait out "Too Many Requests" before giving up (25 Dec 2026: refused for two hours after very roughly 10,000 calls in a day)
-_lock, _next = threading.Lock(), 0.0
+FEWEST = 30  # answers in PATIENCE seconds; with fewer the GPU mostly waits (28 Dec 2026: 1.7 GPU hours lost to calls that got through now and then)
+_lock, _next, _strain = threading.Lock(), 0.0, None  # _strain: when refusals began, and the answers since
 
 
 class Refused(Stop):
@@ -46,6 +47,19 @@ def hold(seconds):
     if new: print(f"NVIDIA refuses for now (429). All calls wait {seconds} s", flush=True)
 
 
+def strained(refused):
+    """Counts answers and refusals of all calls together. True if refusals have left too few answers for PATIENCE seconds."""
+    global _strain
+    with _lock:
+        now = time.monotonic()
+        if _strain is None: _strain = [now, 0] if refused else None
+        elif now - _strain[0] >= PATIENCE:
+            bad, _strain = refused and _strain[1] < FEWEST, [now, 0] if refused else None
+            return bad
+        elif not refused: _strain[1] += 1
+    return False
+
+
 def ask(system, user, model, temperature):
     """Returns (text, usage), usage in claude_call's terms."""
     body = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -57,12 +71,13 @@ def ask(system, user, model, temperature):
         try:
             with urllib.request.urlopen(req, timeout=120) as r: got = json.load(r)
             text = (got["choices"][0]["message"].get("content") or "").strip()
+            strained(False)
             if text: return text, {"input_tokens": got["usage"]["prompt_tokens"], "output_tokens": got["usage"]["completion_tokens"]}
             why = "an empty answer"
         except urllib.error.HTTPError as e:
             why = f"error {e.code}: {e.read()[:200].decode(errors='replace')}"
             if e.code == 429:
-                if waited >= PATIENCE: raise Refused(f"NVIDIA still refuses {model} after {waited // 60} minutes: {why}")
+                if strained(True) or waited >= PATIENCE: raise Refused(f"NVIDIA still refuses {model} after {waited // 60} minutes: {why}")
                 pause = min(300, 30 + waited)
                 hold(pause)
                 waited += pause

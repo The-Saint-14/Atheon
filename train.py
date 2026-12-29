@@ -19,6 +19,7 @@ import contextlib
 import json
 import math
 import random
+import re
 import shutil
 import statistics
 import sys
@@ -46,13 +47,28 @@ LUCK, DRIFTED = .5, .15  # score points a speech moves by luck alone (72 speeche
 # How freely he writes (temperature). First HEAT_ROUNDS rounds with every town's speeches spread evenly over 1 +- the first reach; if that
 # makes no difference beyond luck, as many again over the second. After that it creeps: speeches HEAT_NEAR either side, HEAT_STEP a round at most
 REACH, HEAT_ROUNDS, HEAT_NEAR, HEAT_STEP, RAMBLING = (.2, .5), 4, .1, .02, .10  # RAMBLING: the share of unfinished answers that is too much
-EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 10, 12, 2, 24
+EXAM_EVERY, EXAM_TOWNS, EXAM_DRAFTS, FINAL_TOWNS = 15, 12, 2, 24
 # What a speech earns (TRAINING.md says where each number comes from)
 ADVICE, TRUST, FEAR, THREAT, REPEAT, WASTE = .5, 8, 5, 2, 2, 70
 CAPS = 6, 4  # work done and advice level off near these, so one lucky invention does not drown every other lesson
 
 
 # ---------------------------------------------------------------- The frozen people and the frozen judge
+def as_one(prompts):
+    """Several people's own prompts as one, each kept whole."""
+    return ("You speak for several groups of people, one after another. Each is on its own: it knows only what stands under its own heading, has not heard the others' "
+            "answers, and speaks from its own temper, memory and needs. They often disagree. Do not make them agree, and do not make them differ for show.",
+            "\n\n".join(f"=== {i} ===\n{who}\n\n{asked}" for i, (who, asked) in enumerate(prompts, 1))
+            + f"\n\nNow answer for each of the {len(prompts)}, in order. Begin each answer with its heading alone on a line, === 1 === to === {len(prompts)} ===, and write nothing else around them.")
+
+
+def apart(text, n):
+    """The answers by their headings; an empty string for a missing one."""
+    bits = re.split(r"^\W*(\d+)\W*$", text, flags=re.M)
+    got = {int(k): v.strip() for k, v in zip(bits[1::2], bits[2::2])}
+    return [got.get(i, "") for i in range(1, n + 1)]
+
+
 class Folk(people.Mind):
     """The people's words from NVIDIA, the judge's readings from Atheon's own model with his learned weights off."""
 
@@ -62,7 +78,12 @@ class Folk(people.Mind):
         self.yes_no = [self.tok.encode(w, add_special_tokens=False)[0] for w in ("Yes", "No")]
 
     def write(self, prompts, longest):
-        with ThreadPoolExecutor(12) as pool: return list(pool.map(lambda p: nvidia_call.ask(*p, FOLK, people.TEMP)[0], prompts))
+        """One call speaks for a whole town: NVIDIA began to refuse after about 1,000 calls (27 and 28 Dec 2026). Whoever it leaves out is asked alone."""
+        towns = [prompts[i:i + len(GROUPS)] for i in range(0, len(prompts), len(GROUPS))]
+        def one(some):
+            got = apart(nvidia_call.ask(*as_one(some), FOLK, people.TEMP)[0], len(some)) if len(some) > 1 else [""]
+            return [g or nvidia_call.ask(*p, FOLK, people.TEMP)[0] for g, p in zip(got, some)]
+        with ThreadPoolExecutor(12) as pool: return [w for ws in pool.map(one, towns) for w in ws]
 
     def lean(self, prompts, sizes, batch=8):
         self.model.eval()
@@ -450,6 +471,7 @@ def check():
     assert score(took(hands=1)) > score(took(hands=1), before=[said])
     assert score(took()) > score(took(), missing=["SAY"])
     assert worth(town, "", read, took(hands=1), [], quiet, [])[0] == 0, "silence must earn nothing, whatever the judge reads into it"
+    assert apart("=== 1 ===\nWe will.\nAll 3 of us.\n\n**=== 2 ===**\nNo.\n=== 4 ===\nMaybe.", 4) == ["We will.\nAll 3 of us.", "No.", "", "Maybe."]
     assert leave_one_out([0, 0, 0, 2]) == [-1 / 3, -1 / 3, -1 / 3, 1] and leave_one_out([5, 5, 5, 5]) == [0] * 4
     assert leash(KEEP, .2) == 2 * KEEP and leash(.4, .01) == .2 and leash(KEEP, .01) == KEEP and leash(.4, .1) == .4
     assert ladder(1, .2, 4) == [.8, .933, 1.067, 1.2] and ladder(1, .5, 4)[::3] == [.5, 1.5]

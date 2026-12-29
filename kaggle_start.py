@@ -2,6 +2,8 @@
 no idle limit, and the files in /kaggle/working are kept. A draft session is closed after 40 idle minutes and loses them.
 
     python kaggle_start.py --rounds 30     two trainings, then the big exam (exam.py) of both
+    add --train-only                       leaves the big exam for another version, so the trainings may take longer
+    add --go-on                            the trainings go on from where the run in the notebook's input stopped
     python kaggle_start.py --exam          only the exam, of the weights in the notebook's input, a run's saved output; goes on from the towns done in any input
 
 The two trainings follow the same rules in different towns, so a gain has to show twice.
@@ -15,7 +17,7 @@ import time
 from pathlib import Path
 
 HERE, OUT = Path(__file__).parent, Path("/kaggle/working")
-BEGAN, TRAIN_MINUTES, ALL_MINUTES = time.time(), 465, 612  # the exam takes about 135. Kaggle stops a version at 12 hours and may then lose its files
+BEGAN, TRAIN_MINUTES, ALL_MINUTES, LONG_MINUTES = time.time(), 465, 612, 660  # the exam takes about 135. Kaggle stops a version at 12 hours and may then lose its files
 
 from kaggle_secrets import UserSecretsClient
 key = UserSecretsClient().get_secret("NVIDIA_API_KEY")
@@ -77,7 +79,12 @@ if "--exam" in sys.argv:
     for name in ("half0.jsonl", "half1.jsonl"):  # an exam-only run saves no weights, so its newer exam files come in as a second input: the fullest count
         for f in sorted(Path("/kaggle/input").rglob("exam/" + name), key=done)[-1:]: shutil.copy(f, OUT / "exam"); print("goes on from", f, done(f), "done", flush=True)
     sys.exit(not exam(saved, 240))
-rounds = sys.argv[sys.argv.index("--rounds") + 1]
-good = together({f"learn-{n}": ["train.py", "--out", OUT / f"learn-{n}", "--rounds", rounds, "--first", first, "--no-final"] for n, first in (("a", 0), ("b", 1000))}, BEGAN + 60 * TRAIN_MINUTES)
+rounds, alone = sys.argv[sys.argv.index("--rounds") + 1], "--train-only" in sys.argv
+if "--go-on" in sys.argv:
+    olds = {n: sorted(Path("/kaggle/input").rglob(f"learn-{n}/state.json")) for n in "ab"}
+    if not all(olds.values()): sys.exit("Nothing to go on from: add the output of the stopped run as an input of this notebook.")
+    for n, found in olds.items(): shutil.copytree(found[0].parent, OUT / f"learn-{n}"); print("goes on from", found[0].parent, flush=True)
+good = together({f"learn-{n}": ["train.py", "--out", OUT / f"learn-{n}", "--rounds", rounds, "--first", first, "--no-final"] for n, first in (("a", 0), ("b", 1000))}, BEGAN + 60 * (LONG_MINUTES if alone else TRAIN_MINUTES))
+if alone: sys.exit(not good)
 if not all((OUT / f"learn-{n}" / "best" / "weights").exists() for n in "ab"): sys.exit("A training ended without weights to test, so there is no exam. What was saved is kept.")
 sys.exit(not exam(OUT, ALL_MINUTES))

@@ -34,4 +34,10 @@ assert n.ask("s", "u", "a/b", 1.0)[0] == "hi" and len(sent) == 9, "refusals must
 sent.clear(); plan[:] = [429] * 99
 try: n.ask("s", "u", "a/b", 1.0); raise SystemExit("should have given up")
 except n.Refused as e: assert "secret" not in str(e) and len(sent) < 15, len(sent)
+clock = [0.0]
+n.time.monotonic, n._strain, n._next = lambda: clock[0], None, 0.0
+def later(refused, minutes): clock[0] += 60 * minutes; return n.strained(refused)
+assert not later(True, 0) and not any(later(False, 2) for _ in range(5)) and later(True, 21), "5 answers in half an hour are too few"
+n._strain = None
+assert not later(True, 0) and not any(later(False, .5) for _ in range(40)) and not later(True, 15), "40 are enough to go on"
 print("test_nvidia: all checks passed")
